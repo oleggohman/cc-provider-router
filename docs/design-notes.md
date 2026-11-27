@@ -346,7 +346,8 @@ AND one comma-separated token of the anthropic-beta header matches /^auto-mode-c
 AND the request has no x-claude-code-agent-id header
 AND e.init.body is a string that parses to a JSON object (not an array)
 AND typeof body.model === "string", not empty, not SHADOW_MODEL, classifyModel(body.model).kind === "unprefixed"
-AND every top-level key of body is one of: max_tokens, messages, metadata, model, stop_sequences, system, thinking
+AND every top-level key of body is one of: data_flow, max_tokens, messages, metadata, model, stop_sequences, system, thinking
+AND body.data_flow, when present, has the shape below ("Classifier `data_flow`")
 ```
 
 No loop condition (row 4). A match passes when `autoModeClassifier` is on,
@@ -373,6 +374,50 @@ Residual, to be stated in `CLAUDE.md`: the marker is a request header, which
 a hook above the router can write; `next.origin` proves who raised the
 request, not that it is unmodified. What a matching request can carry is
 bounded by its shape (a real first-party model, no tools, no thread).
+
+#### Classifier `data_flow` (Claude Code 2.1.332, 2026-11-27)
+
+`scripts/automode-check.sh` went to 1 of 4: every classifier request carried
+a new top-level key `data_flow`, outside the allowlist, so rule 3 refused it
+(observer beneath the router: `fails: ["key:data_flow"]` in `sub-bash`;
+`main-agent` and `blocked` sent none past the router). With the observer
+loaded above the router (`--plugin-dir <observer> --plugin-dir <router>`)
+every classifier request of the three failing cases fails on `key:data_flow`
+alone. The engine now sends `data_flow` on its conversation requests too (the
+haiku main loop's, the shadow requests); those were refused or answered by
+other rules already.
+
+Recorded shape, from the observer's values-free `dataFlow` field (types,
+field names, string lengths; 5 classifier requests in 3 runs, plus the
+conversation requests of the same runs, which share the shape; no value
+recorded):
+
+| Field | Shape |
+|---|---|
+| `session` | `{ id: string(36), type: string(19) }` |
+| `complete` | boolean |
+| `incomplete_reasons` | array of numbers (2 seen; absent on some requests) |
+| `derived_from` | array (1 seen) of `{ id: string(36), type: string(19), via: string(10) }` |
+| `edges` | array (3 or 4 on classifier requests, 2 to 4 overall) of `{ action: string, source: node, destination: node, trigger }` |
+| node | `{ id: string(36), type: string, tool_name?: string, plugin?: { type: string } }` |
+| trigger | `{ type: string, event_id?: string(36), tool_use_id?: string }` |
+| `previous_message_ids` | array (0 or 1 seen) of string(28) |
+
+Every string seen is at most 36 characters. `edges` grows with the
+session's tool calls, so the list limits carry wide headroom.
+
+Rule (`DATA_FLOW` in `hooks/shadow.ts`, `DATA_FLOW` in
+`check-predicate.py`): `data_flow` is optional (older bodies without it
+still match); when present it must be an object with exactly the fields
+above (the optional ones `incomplete_reasons`, `tool_name`, `plugin`,
+`event_id`, `tool_use_id` may be absent, no other field anywhere), each of
+its type; `edges`, `derived_from` and `previous_message_ids` at most 1024
+items, `incomplete_reasons` at most 64 numbers; every string at most 256
+characters, not containing `provider-router-shadow` and not naming a
+router-prefixed id (`<prefix>:` at the start or after a non-id character).
+`null`, a string, an array, an unknown field at any level, a list over its
+limit or a string over 256 characters fails the predicate; the request is
+then judged by rules 4 and 5 as before.
 
 ### Curl transport probe (plan Task 7, Claude Code 2.1.325, 2026-11-15)
 

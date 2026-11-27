@@ -12,11 +12,38 @@
 // credential are listed with `redacted: true`. The one exception is the
 // classifier token of `anthropic-beta` (`classifierBeta`): only a token that
 // matches CLASSIFIER_BETA is copied, never the rest of the header.
+//
+// A body's `data_flow` value is recorded as its shape only (`dataFlow`, see
+// `shapeOf`): types, field names, string lengths, never a value.
 
 import type { Register } from 'claude-code'
 
 const SECRET_NAME = /authorization|api-key|apikey|cookie|token|secret|credential|signature/i
 const CLASSIFIER_BETA = /^auto-mode-classifier-\d{4}-\d{2}-\d{2}$/
+const SHADOW_MODEL = 'provider-router-shadow'
+// A router-prefixed id inside a string (as hooks/shadow.ts checks it).
+const PREFIXED = /(?:^|[^A-Za-z0-9_.-])(?:anthropic|openai|zai|xai|custom):/
+const FIELD_NAME = /^[a-z_]{1,64}$/
+
+// The shape of a JSON value, with no value in it: `null`, `boolean`,
+// `number`, `string:<length>` (`string:<length>:names-id` when the string
+// names the shadow model or a router-prefixed id), `{ array: [shapes] }`,
+// `{ object: { field: shape } }`. A field name other than lower-case
+// letters and `_` is written as `?<n>`; past depth 8 a value is `deep`.
+function shapeOf(v: unknown, depth = 0): unknown {
+  if (depth > 8) return 'deep'
+  if (v === null) return 'null'
+  if (typeof v === 'boolean' || typeof v === 'number') return typeof v
+  if (typeof v === 'string') return `string:${v.length}${v.includes(SHADOW_MODEL) || PREFIXED.test(v) ? ':names-id' : ''}`
+  if (Array.isArray(v)) return { array: v.map(x => shapeOf(x, depth + 1)) }
+  if (typeof v === 'object') {
+    const fields: Record<string, unknown> = {}
+    let n = 0
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) fields[FIELD_NAME.test(k) ? k : `?${n++}`] = shapeOf(x, depth + 1)
+    return { object: fields }
+  }
+  return 'other'
+}
 
 // The `anthropic-beta` token that marks an auto-mode classifier request, or
 // null. Nothing else of the header is returned.
@@ -40,12 +67,14 @@ function describe(e: any, origin: unknown, seq: number): string {
   const headers: Record<string, unknown> = init.headers && typeof init.headers === 'object' ? init.headers : {}
   let model: unknown
   let keys: string[] | undefined
+  let dataFlow: unknown
   if (typeof init.body === 'string') {
     try {
       const body = JSON.parse(init.body)
       if (body && typeof body === 'object' && !Array.isArray(body)) {
         model = body.model
         keys = Object.keys(body).sort()
+        if (Object.hasOwn(body, 'data_flow')) dataFlow = shapeOf(body.data_flow)
       }
     } catch {
       // not JSON: no model, no keys
@@ -65,6 +94,7 @@ function describe(e: any, origin: unknown, seq: number): string {
       .map(name => (SECRET_NAME.test(name) || headers[name] === '[redacted]' ? { name: name.toLowerCase(), redacted: true } : { name: name.toLowerCase() })),
     agent: Object.keys(headers).some(k => k.toLowerCase() === 'x-claude-code-agent-id') ? 'subagent' : 'main',
     classifierBeta: classifierBeta(headers),
+    dataFlow,
   })
 }
 

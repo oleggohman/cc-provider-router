@@ -11,7 +11,11 @@ only; a name that carries a credential is listed with `redacted: true`),
 `agent` (`subagent` when the request has `x-claude-code-agent-id`),
 `classifierBeta` (the `anthropic-beta` token matching
 `^auto-mode-classifier-\d{4}-\d{2}-\d{2}$`, else `null`; no other header
-value is ever written). With these fields the classifier predicate can be
+value is ever written), `dataFlow` (only when the body has a `data_flow`
+key: its shape, never a value: `null`, `boolean`, `number`,
+`string:<length>` with `:names-id` appended when the string names the shadow
+model or a router-prefixed id, `{array: [...]}`, `{object: {field: ...}}`).
+With these fields the classifier predicate can be
 evaluated from the record: `scripts/probes/check-predicate.py --observer`
 checks the schema and classifies each line.
 

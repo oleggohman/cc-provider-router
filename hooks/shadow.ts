@@ -270,7 +270,46 @@ function unreadable(e: FetchEvent, body: any | null): boolean {
 
 const CLASSIFIER_URL = 'https://api.anthropic.com/v1/messages?beta=true'
 const CLASSIFIER_BETA = /^auto-mode-classifier-\d{4}-\d{2}-\d{2}$/
-const CLASSIFIER_KEYS = new Set(['max_tokens', 'messages', 'metadata', 'model', 'stop_sequences', 'system', 'thinking'])
+const CLASSIFIER_KEYS = new Set(['data_flow', 'max_tokens', 'messages', 'metadata', 'model', 'stop_sequences', 'system', 'thinking'])
+
+// The classifier's optional `data_flow` key (Claude Code 2.1.332;
+// docs/design-notes.md, "Classifier `data_flow`"; check-predicate.py has the
+// same rule). When present it must have exactly the recorded shape: every
+// required field, no field not listed here, lists within their limits, and
+// every string at most FLOW_MAX_STRING long and naming neither the shadow
+// model nor a router-prefixed id. Anything else fails the predicate.
+type FlowSpec = 'string' | 'boolean' | 'number' | { list: FlowSpec; max: number } | { req: Record<string, FlowSpec>; opt?: Record<string, FlowSpec> }
+const FLOW_MAX_ITEMS = 1024
+const FLOW_MAX_REASONS = 64
+const FLOW_MAX_STRING = 256
+const FLOW_NODE: FlowSpec = { req: { id: 'string', type: 'string' }, opt: { plugin: { req: { type: 'string' } }, tool_name: 'string' } }
+const DATA_FLOW: FlowSpec = {
+  req: {
+    complete: 'boolean',
+    derived_from: { list: { req: { id: 'string', type: 'string', via: 'string' } }, max: FLOW_MAX_ITEMS },
+    edges: {
+      list: { req: { action: 'string', destination: FLOW_NODE, source: FLOW_NODE, trigger: { req: { type: 'string' }, opt: { event_id: 'string', tool_use_id: 'string' } } } },
+      max: FLOW_MAX_ITEMS,
+    },
+    previous_message_ids: { list: 'string', max: FLOW_MAX_ITEMS },
+    session: { req: { id: 'string', type: 'string' } },
+  },
+  opt: { incomplete_reasons: { list: 'number', max: FLOW_MAX_REASONS } },
+}
+
+function flowMatches(v: unknown, spec: FlowSpec): boolean {
+  if (spec === 'string') return typeof v === 'string' && v.length <= FLOW_MAX_STRING && !v.includes(SHADOW_MODEL) && !ID_IN_URL.test(v)
+  if (spec === 'boolean') return typeof v === 'boolean'
+  if (spec === 'number') return typeof v === 'number' && Number.isFinite(v)
+  if ('list' in spec) return Array.isArray(v) && v.length <= spec.max && v.every(x => flowMatches(x, spec.list))
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false
+  const o = v as Record<string, unknown>
+  const opt = spec.opt ?? {}
+  return (
+    Object.keys(spec.req).every(k => Object.hasOwn(o, k) && flowMatches(o[k], spec.req[k]!)) &&
+    Object.keys(o).every(k => Object.hasOwn(spec.req, k) || (Object.hasOwn(opt, k) && flowMatches(o[k], opt[k]!)))
+  )
+}
 
 // The auto-mode classifier predicate (docs/design-notes.md, "Answer in
 // place: spike"; scripts/probes/check-predicate.py). Evaluated only after the
@@ -299,7 +338,8 @@ export function isClassifierRequest(e: FetchEvent, next: Origin): boolean {
   const model = (body as { model?: unknown }).model
   if (typeof model !== 'string' || model === '' || model === SHADOW_MODEL) return false
   if (classifyModel(model).kind !== 'unprefixed' || ROUTER_ID.test(model)) return false
-  return Object.keys(body).every(k => CLASSIFIER_KEYS.has(k))
+  if (!Object.keys(body).every(k => CLASSIFIER_KEYS.has(k))) return false
+  return !Object.hasOwn(body, 'data_flow') || flowMatches((body as { data_flow?: unknown }).data_flow, DATA_FLOW)
 }
 
 // `e.messageCount` counts the loop's stored rows (reminders, attachments,

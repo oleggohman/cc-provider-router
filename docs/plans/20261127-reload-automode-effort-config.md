@@ -212,11 +212,11 @@ found two bugs, and the user asked for three changes:
 - Create or modify: a probe in `scripts/probes/` recording `data_flow`'s shape (types and key names only)
 - Modify: `docs/design-notes.md`
 
-- [ ] re-run `scripts/automode-check.sh` with `AUTOMODE_KEEP=1`; confirm `key:data_flow` is the only predicate failure in all three failing cases
-- [ ] probe and record the `data_flow` shape in design-notes
-- [ ] failing tests: recorded shape passes; no `data_flow` passes; `data_flow` null, a string, an array with an unknown field, an array over the length limit (set from the probe's recorded maximum with headroom, written into design-notes), one carrying a prefixed model id or `SHADOW_MODEL`, and any other unknown key all fail — zero network calls for each
-- [ ] implement in `shadow.ts` and `check-predicate.py`
-- [ ] `claude plugin test .` passes; `scripts/automode-check.sh` 4/4 (or ⚠️ with the new failure's root cause)
+- [x] re-run `scripts/automode-check.sh` with `AUTOMODE_KEEP=1`; confirm `key:data_flow` is the only predicate failure in all three failing cases
+- [x] probe and record the `data_flow` shape in design-notes
+- [x] failing tests: recorded shape passes; no `data_flow` passes; `data_flow` null, a string, an array with an unknown field, an array over the length limit (set from the probe's recorded maximum with headroom, written into design-notes), one carrying a prefixed model id or `SHADOW_MODEL`, and any other unknown key all fail — zero network calls for each
+- [x] implement in `shadow.ts` and `check-predicate.py`
+- [x] `claude plugin test .` passes; `scripts/automode-check.sh` 4/4 (or ⚠️ with the new failure's root cause)
 
 ### Task 2: Loop store in `$.state`
 

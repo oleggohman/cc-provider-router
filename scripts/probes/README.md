@@ -40,7 +40,8 @@ from `HEAD` and never committed as a plugin.
 | `summary.sh <run-dir> [all]` | prints what a run recorded |
 | `curl-transport.sh [case...]` | the curl transport probe (plan Task 7): `hold60`, `hold300`, `return`, `esc` (rows 28 to 31) |
 | `check-predicate.py <probe.jsonl>...` | evaluates the proposed classifier predicate over every recorded request and over synthetic variants; exit 1 on a wrong match |
-| `check-predicate.py --observer [--provider-host <host:port>] <observer.jsonl>...` | checks the observer's record schema (exit 2 on a bad line: a header value, a beta token other than the classifier's) and prints one JSON line per request: its kind (`provider`, `classifier`, `telemetry`, `engine-other`, `other`), the predicate conditions it fails, and whether it names the shadow model or a prefixed id |
+| `check-predicate.py --selftest` | the `data_flow` rule over synthetic shapes; exit 1 on a wrong verdict |
+| `check-predicate.py --observer [--provider-host <host:port>] <observer.jsonl>...` | checks the observer's record schema (exit 2 on a bad line: a header value, a beta token other than the classifier's, a `dataFlow` holding anything but a shape) and prints one JSON line per request: its kind (`provider`, `classifier`, `telemetry`, `engine-other`, `other`), the predicate conditions it fails, and whether it names the shadow model or a prefixed id |
 | `../automode-check.sh` | the local auto-mode check built on these pieces (`npm run automode`): four `claude -p` cases against the mock, asserted on the observer's record, the mock's log and the debug log |
 | `../../tests/observer-plugin/` | the fetch observer, loaded beneath the router: what actually left it |
 
