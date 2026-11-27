@@ -27,6 +27,15 @@ describe('maxOutputTokens', () => {
     expect(maxOutputTokens('xai:grok-build-0.1')).toBe(32768)
   })
 
+  test('zai:glm-5.4 takes the zai:glm row, like glm-5.3', () => {
+    // docs.z.ai lists 1M / 128K for both GLM-5.4 and GLM-5.3; the 1M window
+    // is opt-in (`glm-5.4[1m]`), so both stay on the conservative row.
+    expect(maxOutputTokens('zai:glm-5.4')).toBe(32768)
+    expect(windowFor('zai:glm-5.4', new Map())).toBe(200000)
+    expect(maxOutputTokens('zai:glm-5.4')).toBe(maxOutputTokens('zai:glm-5.3'))
+    expect(windowFor('zai:glm-5.4', new Map())).toBe(windowFor('zai:glm-5.3', new Map()))
+  })
+
   test('unknown xai: ids outside the grok-4 and grok-build families get the default', () => {
     expect(maxOutputTokens('xai:grok-2')).toBe(DEFAULT_MAX_TOKENS)
     expect(maxOutputTokens('xai:grok-3-mini')).toBe(DEFAULT_MAX_TOKENS)

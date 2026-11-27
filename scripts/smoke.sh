@@ -10,7 +10,8 @@
 #   SMOKE_CUSTOM_URL          -> custom:<name>:<id> (OpenAI-compatible base URL,
 #                                e.g. http://host:4000/v1); key, if any, via
 #                                ROUTER_CUSTOM_API_KEYS="<name>=<key>"
-# Optional: SMOKE_ANTHROPIC_MODEL, SMOKE_ZAI_MODEL, SMOKE_OPENAI_MODEL,
+# Optional: SMOKE_ANTHROPIC_MODEL, SMOKE_ZAI_MODEL (default glm-5.3; glm-5.4
+#   also works), SMOKE_OPENAI_MODEL,
 #   SMOKE_XAI_MODEL, SMOKE_CUSTOM_NAME (default smoke), SMOKE_CUSTOM_MODEL (required with the URL),
 #   SMOKE_MAIN_MODEL (main-on-subscription model for the subagent cases and
 #   the switch case's middle turn; default: your default model, `haiku` for

@@ -249,9 +249,9 @@ found two bugs, and the user asked for three changes:
 - Modify: `hooks/limits.ts`, `hooks/limits.test.ts` (only if GLM-5.4's numbers differ from `zai:glm*`)
 - Modify: `examples/agents/glm-worker.md`, `scripts/smoke.sh` (comment)
 
-- [ ] verify GLM-5.4's window and output limit on docs.z.ai; failing test for `zai:glm-5.4`
-- [ ] implement only what the numbers require
-- [ ] tests pass
+- [x] verify GLM-5.4's window and output limit on docs.z.ai; failing test for `zai:glm-5.4` (docs.z.ai/guides/llm/glm-5.4: 1M / 128K, the same as glm-5.3's page; the 1M window is opt-in via `glm-5.4[1m]` per docs.z.ai/devpack/latest-model; pin test passes at once, the prefix row already covers it)
+- [x] implement only what the numbers require (no table change: 5.4 stays on the `zai:glm` row with 5.3; comments in `glm-worker.md` and `smoke.sh`)
+- [x] tests pass
 
 ### Task 5: Options from the plugin's own JSON file
 
