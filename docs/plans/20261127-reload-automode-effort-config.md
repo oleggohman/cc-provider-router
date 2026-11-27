@@ -239,9 +239,9 @@ found two bugs, and the user asked for three changes:
 - Modify: `hooks/answer.ts`, `hooks/providers/anthropic.ts`
 - Modify: `hooks/answer.test.ts`, `hooks/providers/anthropic.test.ts`
 
-- [ ] failing tests: zai with `e.effort` in `low..max` sends `output_config: { effort }`; no effort, a number or an unknown string sends none; `anthropic:` sends none
-- [ ] implement the `effort` row flag and pass `effort` from `providerSend` into `complete()`
-- [ ] tests pass
+- [x] failing tests: zai with `e.effort` in `low..max` sends `output_config: { effort }`; no effort, a number or an unknown string sends none; `anthropic:` sends none
+- [x] implement the `effort` row flag and pass `effort` from `providerSend` into `complete()`
+- [x] tests pass
 
 ### Task 4: GLM-5.4 limits and examples
 

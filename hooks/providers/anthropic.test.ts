@@ -173,6 +173,38 @@ describe('zai row', () => {
     expect(!b.ok && b.error.text.includes(ZKEY)).toBe(false)
     expect(!b.ok && b.error.text.includes('XYZsecret99')).toBe(false)
   })
+
+  test('effort low..max is sent as output_config.effort; the rest of the request unchanged', async () => {
+    for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) {
+      const p = provider([{ status: 200, text: OK_TEXT }])
+      const r = await complete(p.fetch, REQ, ANTHROPIC_ROWS.zai, ZKEY, [ZKEY], effort)
+      expect(r.ok).toBe(true)
+      const sent = JSON.parse(p.calls[0]!.init.body)
+      expect(sent).toEqual({ ...REQ, output_config: { effort } })
+      // Thinking stays not requested.
+      expect(sent.thinking).toBeUndefined()
+    }
+  })
+
+  test('no effort, a number or an unknown string sends no output_config', async () => {
+    for (const effort of [undefined, 3, 0, '', 'ultra', 'HIGH', 'minimal']) {
+      const p = provider([{ status: 200, text: OK_TEXT }])
+      await complete(p.fetch, REQ, ANTHROPIC_ROWS.zai, ZKEY, [ZKEY], effort)
+      const sent = JSON.parse(p.calls[0]!.init.body)
+      expect(sent.output_config).toBeUndefined()
+      expect(sent).toEqual(REQ)
+    }
+  })
+})
+
+describe('anthropic row: effort', () => {
+  test('the anthropic row sends no output_config, whatever the effort', async () => {
+    for (const effort of ['low', 'high', 'max', 3, undefined]) {
+      const p = provider([{ status: 200, text: OK_TEXT }])
+      await complete(p.fetch, REQ, ANTHROPIC_ROWS.anthropic, KEY, [KEY], effort)
+      expect(JSON.parse(p.calls[0]!.init.body)).toEqual(REQ)
+    }
+  })
 })
 
 // ---------------------------------------------------------------------------

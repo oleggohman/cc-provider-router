@@ -95,6 +95,35 @@ describe('answerShadow: a reply', () => {
     expect(JSON.parse(p.calls[0]!.init.body)).toEqual(JSON.parse(JSON.stringify(buildRequest(normalizeBody(createBody), 'glm-5.3', maxOutputTokens('zai:glm-5.3')))))
   })
 
+  test("zai: the step's effort (low..max) reaches the body as output_config.effort", async () => {
+    for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) {
+      resetShadow()
+      const p = provider([{ status: 200, text: toolReply }])
+      await answerShadow(capturedJob(), createBody, stepOf({ event: { model: 'zai:glm-5.3', effort } }), ioOf(p.fetch))
+      const sent = JSON.parse(p.calls[0]!.init.body)
+      expect(sent.output_config).toEqual({ effort })
+      expect(sent.thinking).toBeUndefined()
+    }
+  })
+
+  test('zai: no effort, a number or an unknown string sends no output_config', async () => {
+    for (const effort of [undefined, 2, 'ultra']) {
+      resetShadow()
+      const p = provider([{ status: 200, text: toolReply }])
+      await answerShadow(capturedJob(), createBody, stepOf({ event: { model: 'zai:glm-5.3', effort } }), ioOf(p.fetch))
+      expect(JSON.parse(p.calls[0]!.init.body).output_config).toBeUndefined()
+    }
+  })
+
+  test('anthropic: the effort is not sent', async () => {
+    resetShadow()
+    const p = provider([{ status: 200, text: toolReply }])
+    const step = stepOf({ event: { model: 'anthropic:claude-sonnet-4-5', effort: 'high' }, route: { provider: 'anthropic', model: 'claude-sonnet-4-5' }, config: cfg({ anthropic: KEY }) })
+    await answerShadow(capturedJob(), createBody, step, ioOf(p.fetch))
+    expect(p.calls[0]!.url).toBe('https://api.anthropic.com/v1/messages')
+    expect(JSON.parse(p.calls[0]!.init.body).output_config).toBeUndefined()
+  })
+
   test('a continue body is rebuilt from the loop state, as today', async () => {
     resetShadow()
     const threads = new Map<string, ThreadState>([['main', { system: SYS, tools: [BASH], base: [createBody.messages[0], { role: 'assistant', content: REPLY }] }]])

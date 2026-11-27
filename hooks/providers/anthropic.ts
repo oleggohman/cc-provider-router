@@ -14,12 +14,17 @@ import type { ProviderRequest } from '../request.ts'
 
 export const ANTHROPIC_VERSION = '2023-06-01'
 
-export type AnthropicRow = { label: string; baseUrl: string; auth: 'x-api-key' | 'bearer' }
+// `effort`: the row sends Claude Code's effort as `output_config.effort`.
+export type AnthropicRow = { label: string; baseUrl: string; auth: 'x-api-key' | 'bearer'; effort?: boolean }
 
 export const ANTHROPIC_ROWS = {
   anthropic: { label: 'anthropic', baseUrl: 'https://api.anthropic.com', auth: 'x-api-key' },
-  zai: { label: 'zai', baseUrl: 'https://api.z.ai/api/anthropic', auth: 'bearer' },
+  zai: { label: 'zai', baseUrl: 'https://api.z.ai/api/anthropic', auth: 'bearer', effort: true },
 } as const satisfies Record<string, AnthropicRow>
+
+// Effort levels sent as is; Z.ai maps them onto its own (GLM-5.4 / 5.3:
+// low, high, max). A number or any other string sends nothing.
+const EFFORTS: ReadonlySet<unknown> = new Set(['low', 'medium', 'high', 'xhigh', 'max'])
 
 function usageOf(u: any): Usage {
   return {
@@ -62,10 +67,12 @@ export function authHeader(auth: AnthropicRow['auth'], key: string): Record<stri
   return auth === 'bearer' ? { authorization: `Bearer ${key}` } : { 'x-api-key': key }
 }
 
-// `secrets`: every configured key, redacted from error text.
-export async function complete(fetch: Fetch, req: ProviderRequest, row: AnthropicRow, key: string, secrets: readonly string[]): Promise<AdapterResult> {
+// `secrets`: every configured key, redacted from error text. `effort`: the
+// step's effort, sent only on a row with `effort: true`.
+export async function complete(fetch: Fetch, req: ProviderRequest, row: AnthropicRow, key: string, secrets: readonly string[], effort?: string | number): Promise<AdapterResult> {
   const headers: Record<string, string> = { 'content-type': 'application/json', 'anthropic-version': ANTHROPIC_VERSION, ...authHeader(row.auth, key) }
-  const res = await fetch(`${row.baseUrl}/v1/messages`, { method: 'POST', headers, body: JSON.stringify(req) })
+  const body = row.effort && EFFORTS.has(effort) ? { ...req, output_config: { effort } } : req
+  const res = await fetch(`${row.baseUrl}/v1/messages`, { method: 'POST', headers, body: JSON.stringify(body) })
   if (!res.ok) return { ok: false, error: providerError(row.label, res.status, res.text, secrets) }
   const reply = parseMessage(res.text, req.model)
   if (!reply) return { ok: false, error: localError(row.label, `unreadable reply (status ${res.status}, not a Messages API message)`, secrets) }

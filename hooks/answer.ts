@@ -122,7 +122,7 @@ export function providerSend(route: Route, cfg: Config, effort: string | number 
     const row = ANTHROPIC_ROWS[route.provider]
     const apiKey = cfg.keys[route.provider]
     if (!apiKey) return { ok: false, message: missingKeyMessage(route.provider) }
-    return { ok: true, baseUrl: row.baseUrl, send: request => anthropicComplete(fetch, request, row, apiKey, secrets) }
+    return { ok: true, baseUrl: row.baseUrl, send: request => anthropicComplete(fetch, request, row, apiKey, secrets, effort) }
   }
   const t = targetFor(route, cfg)
   if (!t.ok) return { ok: false, message: t.message }
