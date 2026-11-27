@@ -471,6 +471,41 @@ checks (config parsing of injection payloads, the hostile `.curlrc`, argv as
 are in `scripts/curl-integration.mts`, run by `npm test` under Node against a
 listener on 127.0.0.1, skipped when `curl` is absent.
 
+## Model picker rows (Claude Code 2.1.332, 2026-11-27)
+
+Question: can the plugin supply `/model` picker rows (`modelPicker`), so
+they need not live in `~/.claude/settings.json`? Answer: no.
+
+- The host API (`.claude-plugin/types/claude-code/index.d.ts`) has no noun,
+  event or manifest field that adds a picker row. `$.model` is
+  `complete` / `fork` / `classify`; the `model.*` events are those three;
+  `$.config.set` changes a `/config` row's value (the Model row is the
+  current model, not the lineup); `$.settings` has `read` only, no write.
+- The one lever is the `settings.read` hook ("Raised ... by the engine for
+  its own merge ... What the hooks answer there is what every reader of the
+  merged settings reads"; "No key is closed to a hook"). The settings docs
+  say `modelPicker` is read from managed, `--settings` and user settings
+  only, the highest one supplying the whole list.
+- Probe (throwaway plugin in a temp dir, interactive `claude` through
+  `scripts/probes/drive-pty.py`, `/model` opened): the hook answered every
+  read with `modelPicker: { options: [<one row labelled PROBEROWXYZ>] }`.
+  The hook saw the engine's merge (`layers: ["user"]`, user settings already
+  holding a `modelPicker`) and a `policy` read; the debug log took the
+  answer (`settings.read: the engine's merge was raised ... 1 keys answered
+  otherwise than the files`). The picker still listed the user file's rows,
+  scrolled to the end, and never `PROBEROWXYZ`: the picker reads
+  `modelPicker` from the files by scope, not from the hooked merge. (A
+  first probe that answered a bare object, not `{ value }`, was ignored:
+  `0 keys answered otherwise`.)
+- Same run: a row with `behavesAs: "claude-sonnet-5-5"` (`zai:glm-5.4`)
+  shows the Sonnet effort control in the picker (`Medium effort (default)
+  ←/→ to adjust`).
+
+Consequence: picker rows stay in the user's settings; the README gives a
+`modelPicker` example with `behavesAs`. Writing `~/.claude/settings.json`
+through `$.fs.write` was not considered: it edits the user's own file
+behind their back. Re-run the probe after a release that adds a picker API.
+
 ## Test-kit notes
 
 See "Test-kit quirks" in `CLAUDE.md`.

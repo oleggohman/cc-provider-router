@@ -273,8 +273,8 @@ found two bugs, and the user asked for three changes:
 **Files:**
 - Modify: `docs/design-notes.md`, `README.md`
 
-- [ ] check the host API for a way to contribute `modelPicker` rows
-- [ ] none: document that picker rows stay in `~/.claude/settings.json` with a `behavesAs` example; one: add a ➕ task before implementing
+- [x] check the host API for a way to contribute `modelPicker` rows (none: no picker API; a `settings.read` hook answer reaches the merge, but `/model` reads `modelPicker` from the files; probed live)
+- [x] none: document that picker rows stay in `~/.claude/settings.json` with a `behavesAs` example; one: add a ➕ task before implementing
 
 ### Task 7: Verify acceptance criteria
 

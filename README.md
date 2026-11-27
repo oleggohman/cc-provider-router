@@ -298,6 +298,43 @@ ANTHROPIC_CUSTOM_MODEL_OPTION=zai:glm-5.3 claude
 /model sonnet           # back to the subscription
 ```
 
+### Routed models in the `/model` picker
+
+To pick routed models from the `/model` list, add `modelPicker` rows to
+`~/.claude/settings.json` (or managed settings, or a `--settings` file).
+Claude Code reads `modelPicker` only from those; it ignores it in project
+and local settings, and uses the whole list from the highest file that sets
+it (lists are never merged).
+
+The plugin cannot add these rows for you: no plugin API contributes picker
+rows, and the picker reads the settings files themselves, not what a plugin
+hook answers (see [design notes](docs/design-notes.md#model-picker-rows-claude-code-21332-2026-11-27)).
+
+```json
+{
+  "modelPicker": {
+    "options": [
+      { "model": "zai:glm-5.3", "label": "GLM 5.3", "description": "Z.ai via provider-router" },
+      { "model": "zai:glm-5.3-flash", "label": "GLM 5.3 Flash" },
+      { "model": "zai:glm-5.4", "label": "GLM 5.4", "description": "Z.ai via provider-router", "behavesAs": "claude-sonnet-5-5" },
+      { "model": "anthropic:claude-fable-5-2", "label": "Fable 5.2 (Platform API)" },
+      { "model": "openai:gpt-5", "label": "GPT-5", "description": "OpenAI via provider-router" }
+    ]
+  }
+}
+```
+
+`behavesAs` (Claude Code 2.1.257 or later) names a model Claude Code knows;
+the row then gets that model's capabilities and effort levels, so the
+picker's effort control (←/→) works for it. The id sent stays the row's
+`model`. The chosen effort reaches only:
+
+| Provider | Sent as |
+|---|---|
+| `zai:` | `output_config.effort` (Z.ai maps `medium` to `high`, `xhigh` to `max`) |
+| `openai:`, `xai:` reasoning models | `reasoning_effort` (see [Limits](#limits)) |
+| everything else | not sent |
+
 ### Subagents on another provider
 
 Give a subagent a prefixed `model:`. The main session stays on your
