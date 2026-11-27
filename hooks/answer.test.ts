@@ -159,6 +159,48 @@ describe('answerShadow: a reply', () => {
     expect(job.phase).toBe('handed')
   })
 
+  test('the capture write (loop store) is issued once the answer is handed, and never awaited', async () => {
+    resetShadow()
+    const job = capturedJob()
+    const saves: any[] = []
+    const threads = new Map<string, ThreadState>()
+    const p = provider([{ status: 200, text: toolReply }])
+    const saveLoop: AnswerIO['saveLoop'] = (key, entry) => {
+      saves.push([key, job.phase, entry])
+      return new Promise<never>(() => {})
+    }
+    const sse = await answerShadow(job, createBody, stepOf({}, threads), ioOf(p.fetch, { saveLoop }))
+    expect(events(sse)[0]!.event).toBe('message_start')
+    await tick()
+    expect(saves).toEqual([['main', 'handed', { system: SYS, tools: [BASH, LATE] }]])
+    expect(saves[0][2].system).toBe(threads.get('main')!.system)
+    expect(saves[0][2].tools).toBe(threads.get('main')!.tools)
+  })
+
+  test('the capture write follows a handed error too; nothing is written when nothing was captured', async () => {
+    resetShadow()
+    const saves: any[] = []
+    const saveLoop: AnswerIO['saveLoop'] = async (key, entry) => {
+      saves.push([key, entry])
+    }
+    // Captured, then the provider failed: the step's system and tools are kept.
+    const failed = capturedJob()
+    await answerShadow(failed, createBody, stepOf(), ioOf(provider([{ status: 500, text: '{}' }]).fetch, { saveLoop }))
+    await tick()
+    expect(saves.length).toBe(1)
+    endShadow('main', failed.id)
+    // A continue with no conversation known: nothing captured, nothing written.
+    const lost = capturedJob()
+    await answerShadow(lost, continueBody, stepOf(), ioOf(provider([]).fetch, { saveLoop }))
+    endShadow('main', lost.id)
+    // A save that throws at once changes nothing either.
+    const throwing = capturedJob()
+    const sse = await answerShadow(throwing, createBody, stepOf(), ioOf(provider([{ status: 200, text: textReply('OK') }]).fetch, { saveLoop: () => { throw new Error('boom') } }))
+    expect(events(sse)[0]!.event).toBe('message_start')
+    await tick()
+    expect(saves.length).toBe(1)
+  })
+
   test('stage: moves a captured job to answered with its outcome; any other phase is left alone', () => {
     resetShadow()
     const job = capturedJob()

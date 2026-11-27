@@ -72,8 +72,12 @@ export type Resolved = { ok: true; body: any; anchors: Anchors } | { ok: false; 
 // conversation when the fork's own history holds no assistant turn.
 export type Recovery = { history?: any[]; fallback?: ThreadState }
 
+// After a reload of the mod the loop's system prompt and tools come back from
+// the session's state (loop-store.ts); what remains is a thread from before
+// Claude Code was resumed or restarted, one left by a model switch, or one
+// the session history cannot rebuild.
 const LOST =
-  'the conversation so far is not known to the router (it continues a thread started before this session of the mod, e.g. after a /config change, a model switch or an interrupted step); run /clear or /compact and try again'
+  'the conversation so far is not known to the router (it continues a thread from before Claude Code was resumed or restarted, or after a model switch, or one the session history cannot rebuild); run /clear or /compact and try again'
 
 // The full request for this step: a create (or a body without `thread`) as
 // is; a continue rebuilt from the loop's state plus the new messages, or,
@@ -116,12 +120,20 @@ export function resolveThread(body: any, state: ThreadState | undefined, recover
 // holds (the reply, or the error text the step yielded), and the anchors
 // resolveThread bound. The tools are the ones in force after the step's
 // additions and removals (effectiveTools): a conversation later rebuilt from
-// the session history, which holds no tool changes, keeps them.
+// the session history, which holds no tool changes, keeps them. Tools that
+// are the same objects in the same order keep the stored array, so the loop
+// store (loop-store.ts) sees an unchanged step by reference.
 export function recordStep(threads: Threads, key: string, body: any, assistant: any[], anchors: Anchors): void {
   const messages = Array.isArray(body?.messages) ? body.messages : []
   const base = assistant.length ? [...messages, { role: 'assistant', content: assistant }] : [...messages]
-  const tools = effectiveTools(body)
+  const effective = effectiveTools(body)
+  const prev = threads.get(key)?.tools
+  const tools = prev && sameItems(prev, effective) ? prev : effective
   threads.set(key, { system: body?.system, tools: Array.isArray(body?.tools) || tools.length ? tools : undefined, base, anchors })
+}
+
+function sameItems(a: any[], b: any[]): boolean {
+  return a.length === b.length && a.every((x, i) => x === b[i])
 }
 
 // cache_control without `scope` (a first-party field).

@@ -10,6 +10,7 @@ import type { Reply } from './chunks.ts'
 import { autoModeClassifierOf, loadConfig, secretsOf, type Config } from './config.ts'
 import { maybeCompact, recordUsage, type UsageMap } from './context.ts'
 import { PREFIX, errorChunks, localError, sanitize } from './errors.ts'
+import { clearLoop, loadLoop, newLoopStore, saveLoop, type LoopEntry, type LoopStore } from './loop-store.ts'
 import { providersCommand } from './providers-command.ts'
 import { ID_FORMS, classifyModel, prefixOf, routeLabel, type ModelKind, type Route } from './route.ts'
 import {
@@ -41,7 +42,9 @@ type StepEvent = ShadowStepEvent & { turnId: string; index: number; effort?: str
 // What a routed step needs from `$` and `next`; tests pass stand-ins (the
 // test kit refuses `$.http.fetch` from a test's own hooks). `history` reads
 // the loop's conversation from the session (see thread.ts Recovery);
-// `agents` the session's agents, to tell a fork from a subagent.
+// `agents` the session's agents, to tell a fork from a subagent;
+// `saveLoop` / `loadLoop` the loop store in the session's state
+// (loop-store.ts), which survives a reload of this module.
 export type StepIO = {
   fetch: Fetch
   sleep: Sleep
@@ -49,16 +52,26 @@ export type StepIO = {
   timeoutMs?: number
   history?: () => Promise<any[] | undefined>
   agents?: () => Promise<AgentRef[] | undefined>
+  saveLoop?: (key: string, entry: LoopEntry) => Promise<void>
+  loadLoop?: (key: string) => Promise<LoopEntry | undefined>
 }
 
 // What forkedLoop reads of a `$.agent.list()` entry.
 export type AgentRef = { id: string; type?: string; parentId?: string }
 
 // Back on the subscription: the engine tracks this loop's context and thread.
-export function onUnprefixedStep(s: LoopState, agentId: string | undefined): void {
+// `clear` asks the loop store for a tombstone (detached, never awaited: the
+// step goes on to `next` at once), told whether memory had an entry.
+export function onUnprefixedStep(s: LoopState, agentId: string | undefined, clear?: (key: string, hadMemory: boolean) => void): void {
   const key = loopKeyOf(agentId)
+  const hadMemory = s.threads.has(key)
   s.usage.delete(key)
   s.threads.delete(key)
+  try {
+    clear?.(key, hadMemory)
+  } catch {
+    // Memory only.
+  }
 }
 
 // A subagent's turn ended: its usage and conversation (the large part, images
@@ -141,6 +154,8 @@ export const register: Register = (on, options) => {
   const cache: ConfigCache = {}
   const transport: TransportCache = {}
   const state: LoopState = { usage: new Map(), threads: new Map() }
+  // The loop store's write chains and last writes, per module load.
+  const loops: LoopStore = newLoopStore()
   // Read from the options alone (no env), so the fetch hook has it at once.
   const shadowOptions: ShadowOptions = { autoModeClassifier: autoModeClassifierOf(options) }
 
@@ -155,7 +170,7 @@ export const register: Register = (on, options) => {
     const model = classifyModel(e.model)
     markStep(model)
     if (model.kind === 'unprefixed') {
-      onUnprefixedStep(state, e.agentId)
+      onUnprefixedStep(state, e.agentId, (key, hadMemory) => clearLoop($, loops, key, hadMemory))
       return yield* next(e)
     }
     // From here on the step never reaches the engine with its own model id:
@@ -175,6 +190,8 @@ export const register: Register = (on, options) => {
         signal: next.signal,
         history: () => readHistory($, e.agentId),
         agents: () => readAgents($),
+        saveLoop: (k, entry) => saveLoop($, loops, k, entry),
+        loadLoop: k => loadLoop($, loops, k),
       }
       return yield* routedStep(e, next, model.route, cfg, io, state.threads, state.usage)
     } catch (err) {
@@ -262,11 +279,28 @@ async function forkedLoop(agentId: string, io: StepIO): Promise<string | undefin
   return self.type === 'fork' ? loopKeyOf(self.parentId) : undefined
 }
 
+// A loop memory holds nothing for (after a reload of this module): its system
+// prompt and tools from the loop store, kept in memory without a
+// conversation once read. A failed or absent read leaves memory as it was.
+async function hydrate(key: string, threads: Threads, io: StepIO): Promise<void> {
+  if (threads.has(key) || !io.loadLoop) return
+  let entry: LoopEntry | undefined
+  try {
+    entry = await io.loadLoop(key)
+  } catch {
+    entry = undefined
+  }
+  if (entry && !threads.has(key)) threads.set(key, { system: entry.system, tools: entry.tools, base: undefined })
+}
+
 // For a continue the loop holds no conversation for: the session history and,
-// for a fork the router has no state for, the forked loop's state.
+// for a fork the router has no state for, the forked loop's state. A loop
+// (or a fork's parent) memory holds nothing for is read from the loop store
+// first; whether a loop is a fork is decided by `$.agent.list()` alone.
 async function recoveryFor(body: any, agentId: string | undefined, threads: Threads, io: StepIO): Promise<Recovery> {
   const key = loopKeyOf(agentId)
   if (body?.thread?.type !== 'continue' || threads.get(key)?.base) return {}
+  await hydrate(key, threads, io)
   let history: any[] | undefined
   try {
     history = await io.history?.()
@@ -275,7 +309,20 @@ async function recoveryFor(body: any, agentId: string | undefined, threads: Thre
   }
   if (!agentId || threads.has(key)) return { history }
   const forked = await forkedLoop(agentId, io)
+  if (forked !== undefined) await hydrate(forked, threads, io)
   return { history, fallback: forked === undefined ? undefined : threads.get(forked) }
+}
+
+// Mirrors the loop's system prompt and tools after a recorded step, awaited
+// within the store's bound; a failure is memory only.
+async function persistLoop(threads: Threads, key: string, io: StepIO): Promise<void> {
+  const s = threads.get(key)
+  if (!s || !io.saveLoop) return
+  try {
+    await io.saveLoop(key, { system: s.system, tools: s.tools })
+  } catch {
+    // Memory only.
+  }
 }
 
 // The engine's result reflects the staged reply (sse.ts sameDelivery); a
@@ -308,6 +355,12 @@ function delivered(result: any, reply: Reply): boolean {
 // abandoned without one (the hook's budget), by the signal's abort listener;
 // a late continuation touches the loop's state only while its job is the
 // loop's newest.
+//
+// Loop store (loop-store.ts). The system prompt and tools kept at capture are
+// mirrored in the session's state once the answer is handed (detached), and
+// again after a recorded step when they changed (awaited within its 2 s
+// bound); a continue memory knows nothing of (after a reload) reads them back
+// for the loop, or for a fork its parent, before rebuilding from history.
 //
 // Usage (context.ts). The SSE answer reports zero usage, so the engine's
 // result carries zeros. The provider's real usage is recorded for the loop
@@ -344,6 +397,7 @@ export async function* routedStep<E extends StepEvent>(
       timeoutMs: io.timeoutMs,
       recovery: b => recoveryFor(b, e.agentId, threads, io),
       transport: side?.transport ?? 'fetch',
+      saveLoop: io.saveLoop,
     })
   let opened: OpenedShadow
   try {
@@ -422,8 +476,10 @@ export async function* routedStep<E extends StepEvent>(
     const out = yield* errorChunks(e, outcome.error)
     // Recorded once the error chunks were read to the end, without Esc.
     if (newest()) {
-      if (!failure && !io.signal.aborted && current.sent !== undefined) recordStep(threads, key, current.sent, [{ type: 'text', text: outcome.error.text }], current.anchors ?? {})
-      else dropBase(threads, key)
+      if (!failure && !io.signal.aborted && current.sent !== undefined) {
+        recordStep(threads, key, current.sent, [{ type: 'text', text: outcome.error.text }], current.anchors ?? {})
+        await persistLoop(threads, key, io)
+      } else dropBase(threads, key)
     }
     return out
   }
@@ -437,6 +493,7 @@ export async function* routedStep<E extends StepEvent>(
     const length = (Array.isArray(sent?.messages) ? sent.messages.length : 0) + 1
     recordStep(threads, key, sent, outcome.reply.content, { ...current.anchors, [outcome.messageId]: length })
     if (usage) recordUsage(usage, key, e.model, outcome.reply.usage)
+    await persistLoop(threads, key, io)
   }
   return result
 }

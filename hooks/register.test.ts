@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { compactThreshold, maybeCompact, type UsageMap } from './context.ts'
 import { fetchSide, markStep, onSubagentTurnEnd, onUnprefixedStep, register, routedStep } from './register.ts'
+import { clearLoop, newLoopStore } from './loop-store.ts'
 import { classifyModel } from './route.ts'
 import { SHADOW_MODEL, beginShadow, endShadow, latestJob, noteStep, resetShadow, sessionFlags, shadowFetch, shadowStats } from './shadow.ts'
 import type { ThreadState } from './thread.ts'
@@ -45,6 +46,28 @@ test('an unprefixed step forgets that loop only (back on the subscription)', () 
   expect(s.threads.has('ag-1')).toBe(true)
   onUnprefixedStep(s, 'ag-1')
   expect(s.usage.size + s.threads.size).toBe(0)
+})
+
+test('an unprefixed step asks for a tombstone per loop, saying whether memory had an entry; a hung set never delays it', async () => {
+  const s = loopState()
+  const asked: [string, boolean][] = []
+  onUnprefixedStep(s, 'ag-1', (k, had) => asked.push([k, had]))
+  onUnprefixedStep(s, 'ag-1', (k, had) => asked.push([k, had]))
+  expect(asked).toEqual([['ag-1', true], ['ag-1', false]])
+  // A failing tombstone request never fails the step.
+  onUnprefixedStep(s, undefined, () => {
+    throw new Error('boom')
+  })
+  expect(s.threads.has('main')).toBe(false)
+  // With the real store over a `set` that never answers: returns at once.
+  const sets: any[] = []
+  const hung = { state: { set: (r: any, v: any) => (sets.push([r, v]), new Promise<never>(() => {})) }, clock: { sleep: () => new Promise<void>(() => {}) } }
+  const store = newLoopStore()
+  const s2 = loopState()
+  expect(onUnprefixedStep(s2, undefined, (k, had) => clearLoop(hung, store, k, had))).toBe(undefined)
+  expect(s2.threads.has('main')).toBe(false)
+  await tick()
+  expect(sets).toEqual([[{ plugin: 'provider-router', key: 'loops', id: 'main' }, { v: 1, cleared: true }]])
 })
 
 test("a subagent's turn end frees its usage and conversation, keeps its system prompt and tools for a resume", () => {

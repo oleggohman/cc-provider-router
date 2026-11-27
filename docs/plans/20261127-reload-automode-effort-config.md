@@ -226,12 +226,12 @@ found two bugs, and the user asked for three changes:
 - Modify: `hooks/register.test.ts`, `hooks/answer.test.ts`, `hooks/thread.test.ts`
 - Modify: `.claude-plugin/plugin.json` (if the contract must be named)
 
-- [ ] failing tests (recovery): after a simulated reload (empty memory, a stored `{ v: 1, system, tools }`, history with an assistant turn) a continue rebuilds and is sent; no entry → `LOST`; a tombstone → `LOST`; a bad-shape or wrong-`v` value → `LOST`; a fork reads its parent's entry; a listed subagent never takes the main loop's; a good read hydrates memory (second step reads nothing)
-- [ ] failing tests (writes): the capture in `answerShadow` and `recordStep` write; an unchanged step does not; `onUnprefixedStep` writes a tombstone (unprefixed step then routed continue → `LOST`, with and without a reload); writes for one key land in order; a failing, slow (> 2 s) or size-rejected `set` leaves the step working memory-only; a hung `set` then a second write for the same key still runs after 2 s; repeated unprefixed steps cause at most one `set` per key per module load; a hung tombstone `set` does not delay `next(e)`; the capture write happens after the SSE answer is handed
-- [ ] implement `loop-store.ts` (top-level `saveLoop($, ...)` / `loadLoop($, ...)`, validation, per-key serialization, timeout) and the contract
-- [ ] wire the injected `saveLoop` / `loadLoop` into `StepIO` / `FetchSide`, `recoveryFor`, `onUnprefixedStep`, `answerShadow`
-- [ ] update `LOST`'s text to the causes that remain (resume/restart, no history)
-- [ ] tests, tsc, `claude plugin validate .` (state keys listed) pass
+- [x] failing tests (recovery): after a simulated reload (empty memory, a stored `{ v: 1, system, tools }`, history with an assistant turn) a continue rebuilds and is sent; no entry → `LOST`; a tombstone → `LOST`; a bad-shape or wrong-`v` value → `LOST`; a fork reads its parent's entry; a listed subagent never takes the main loop's; a good read hydrates memory (second step reads nothing)
+- [x] failing tests (writes): the capture in `answerShadow` and `recordStep` write; an unchanged step does not; `onUnprefixedStep` writes a tombstone (unprefixed step then routed continue → `LOST`, with and without a reload); writes for one key land in order; a failing, slow (> 2 s) or size-rejected `set` leaves the step working memory-only; a hung `set` then a second write for the same key still runs after 2 s; repeated unprefixed steps cause at most one `set` per key per module load; a hung tombstone `set` does not delay `next(e)`; the capture write happens after the SSE answer is handed
+- [x] implement `loop-store.ts` (top-level `saveLoop($, ...)` / `loadLoop($, ...)`, validation, per-key serialization, timeout) and the contract
+- [x] wire the injected `saveLoop` / `loadLoop` into `StepIO` / `FetchSide`, `recoveryFor`, `onUnprefixedStep`, `answerShadow`
+- [x] update `LOST`'s text to the causes that remain (resume/restart, no history)
+- [x] tests, tsc, `claude plugin validate .` (state keys listed) pass
 
 ### Task 3: Pass Claude Code's effort to Z.ai
 

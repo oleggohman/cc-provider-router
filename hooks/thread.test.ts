@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { cfg, drain, engineReads, sleeper, provider, tick } from '../tests/harness.ts'
-import { routedStep, type AgentRef } from './register.ts'
+import { clearLoop, loadLoop, newLoopStore, saveLoop, type LoopEntry } from './loop-store.ts'
+import { onUnprefixedStep, routedStep, type AgentRef } from './register.ts'
 import { resetShadow, shadowFetch } from './shadow.ts'
-import { dropBase, normalizeBody, resolveThread, type ThreadState } from './thread.ts'
+import { dropBase, normalizeBody, recordStep, resolveThread, type ThreadState } from './thread.ts'
 
 // Engine request shapes seen live (Claude Code 2.1.323, message threads):
 // the first request of a loop is a `thread: create` with everything; later
@@ -135,6 +136,16 @@ describe('resolveThread', () => {
       expect(r.ok).toBe(false)
       if (!r.ok) expect(r.message).toContain('/clear')
     }
+  })
+
+  test('the clear error names the causes that remain once a reload is recovered: a resume or restart, a model switch, no history', () => {
+    const r = resolveThread(continueBody, undefined, {})
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.message).toContain('resumed or restarted')
+    expect(r.message).toContain('model switch')
+    expect(r.message).toContain('history')
+    expect(r.message).not.toContain('/config change')
   })
 
   test('anchors: a new previous_message_id is bound to the conversation it continues', () => {
@@ -828,5 +839,253 @@ describe('routed steps across a thread', () => {
     expect(calls).toBe(3)
     expect(p.calls.length).toBe(1)
     expect(inner.network.length).toBe(0)
+  })
+})
+
+describe('recordStep keeps the tools object when nothing changed', () => {
+  test('the same tool objects in the same order keep the stored array; any change makes a new one', () => {
+    const A = { name: 'A' }
+    const B = { name: 'B' }
+    const threads = new Map<string, ThreadState>()
+    recordStep(threads, 'main', { system: 'S', tools: [A, B], messages: [] }, [], {})
+    const kept = threads.get('main')!.tools
+    recordStep(threads, 'main', { system: 'S', tools: [A, B], messages: [] }, [], {})
+    expect(threads.get('main')!.tools).toBe(kept)
+    recordStep(threads, 'main', { system: 'S', tools: [B, A], messages: [] }, [], {})
+    expect(threads.get('main')!.tools).not.toBe(kept)
+    expect(threads.get('main')!.tools).toEqual([B, A])
+    recordStep(threads, 'main', { system: 'S', tools: [B, A], messages: [{ role: 'system', content: [{ type: 'tool_removal', tool: { name: 'A' } }] }] }, [], {})
+    expect(threads.get('main')!.tools).toEqual([B])
+  })
+})
+
+// The session-held loop store (loop-store.ts) behind injected stand-ins: a
+// `$` whose `state` is a map that outlives a reload (a new store and new
+// memory), and whose timer never fires unless `fireAtOnce`.
+function sessionState(opts: { set?: (n: number) => 'ok' | 'fail' | 'hang'; fireAtOnce?: boolean } = {}) {
+  const kv = new Map<string, unknown>()
+  const sets: [string, any][] = []
+  const gets: string[] = []
+  const $s = {
+    state: {
+      get: async (r: any) => {
+        gets.push(r.id)
+        return { value: kv.get(r.id), version: 0 }
+      },
+      set: async (r: any, v: any) => {
+        sets.push([r.id, v])
+        const how = opts.set?.(sets.length) ?? 'ok'
+        if (how === 'fail') throw new Error('value too large')
+        if (how === 'hang') return new Promise<never>(() => {})
+        kv.set(r.id, structuredClone(v))
+        return { isSet: true, version: sets.length }
+      },
+    },
+    clock: { sleep: opts.fireAtOnce ? async () => {} : () => new Promise<void>(() => {}) },
+  }
+  let store = newLoopStore()
+  return {
+    kv,
+    sets,
+    gets,
+    io: () => ({ saveLoop: (k: string, v: LoopEntry) => saveLoop($s, store, k, v), loadLoop: (k: string) => loadLoop($s, store, k) }),
+    clear: (k: string, had: boolean) => clearLoop($s, store, k, had),
+    reload: () => {
+      store = newLoopStore()
+    },
+  }
+}
+
+describe('routed steps across a reload (the loop store in $.state)', () => {
+  const route = { provider: 'zai', model: 'glm-5.3' } as const
+  const toolReply = JSON.stringify({ content: REPLY, stop_reason: 'tool_use', usage: { input_tokens: 5, output_tokens: 1 } })
+  const textReply = JSON.stringify({ content: [{ type: 'text', text: 'SMOKE' }], stop_reason: 'end_turn', usage: { input_tokens: 6, output_tokens: 1 } })
+  const e = (index: number, over: any = {}) => ({ turnId: 't1', index, model: 'zai:glm-5.3', messageCount: 10, ...over })
+  const history = [createBody.messages[0], { role: 'assistant', content: REPLY }, ...continueBody.messages]
+  const STORED = { v: 1, system: SYS, tools: [BASH, LATE] }
+  const SUB = { v: 1, system: [BILLING, { type: 'text', text: 'You are a sub.' }], tools: [LATE] }
+
+  test('after a reload a continue is rebuilt from the stored system prompt and tools and sent', async () => {
+    resetShadow()
+    const st = sessionState()
+    const eng = threadEngine([createBody, continueBody])
+    const p = provider([{ status: 200, text: toolReply }, { status: 200, text: textReply }])
+    const signal = new AbortController().signal
+    await drain(routedStep(e(0), eng.next, route, cfg({ zai: 'k-zai-1' }), { fetch: p.fetch, sleep: sleeper().sleep, signal, ...st.io() }, new Map()))
+    await tick()
+    expect(st.kv.get('main')).toEqual(STORED)
+    // The reload: memory and the store are new, the session's state is kept.
+    st.reload()
+    const threads = new Map<string, ThreadState>()
+    const ok = await drain(routedStep(e(1), eng.next, route, cfg({ zai: 'k-zai-1' }), { fetch: p.fetch, sleep: sleeper().sleep, signal, history: async () => history, ...st.io() }, threads))
+    expect(ok.result.answer).toBe('SMOKE')
+    const sent = JSON.parse(p.calls[1]!.init.body)
+    expect(sent.messages.map((m: any) => m.role)).toEqual(['user', 'assistant', 'user'])
+    expect(JSON.stringify(sent.system)).toContain('You are an agent.')
+    expect(sent.tools.map((t: any) => t.name)).toEqual(['Bash', 'mcp__x__late'])
+    expect(st.gets).toEqual(['main'])
+    expect(eng.network.length).toBe(0)
+  })
+
+  test('after a reload: no entry, a tombstone, a bad shape or another version is the clear error, nothing sent', async () => {
+    const values = [undefined, { v: 1, cleared: true }, { v: 1, system: 42, tools: [BASH] }, { v: 1, system: SYS, tools: 'Bash' }, { v: 2, system: SYS, tools: [BASH] }]
+    for (const value of values) {
+      resetShadow()
+      const st = sessionState()
+      if (value) st.kv.set('main', value)
+      const eng = threadEngine([continueBody])
+      const p = provider([{ status: 200, text: textReply }])
+      const io = { fetch: p.fetch, sleep: sleeper().sleep, signal: new AbortController().signal, history: async () => history, ...st.io() }
+      const lost = await drain(routedStep(e(1), eng.next, route, cfg({ zai: 'k-zai-1' }), io, new Map()))
+      expect([value, lost.result.answer.includes('/clear')]).toEqual([value, true])
+      expect(p.calls.length).toBe(0)
+      expect(eng.network.length).toBe(0)
+    }
+  })
+
+  test("after a reload a fork reads its parent's entry (decided by $.agent.list())", async () => {
+    const cases = [
+      { listed: [] as AgentRef[], parent: 'main', value: STORED, system: 'You are an agent.', tools: ['Bash', 'mcp__x__late'] },
+      { listed: [{ id: 'ag-1', type: 'general-purpose' }, { id: 'fork-1', type: 'fork', parentId: 'ag-1' }], parent: 'ag-1', value: SUB, system: 'You are a sub.', tools: ['mcp__x__late'] },
+    ]
+    for (const c of cases) {
+      resetShadow()
+      const st = sessionState()
+      st.kv.set(c.parent, c.value)
+      const eng = threadEngine([continueBody])
+      const p = provider([{ status: 200, text: textReply }])
+      const io = { fetch: p.fetch, sleep: sleeper().sleep, signal: new AbortController().signal, history: async () => history, agents: async () => c.listed, ...st.io() }
+      const fork = await drain(routedStep(e(1, { agentId: 'fork-1' }), eng.next, route, cfg({ zai: 'k-zai-1' }), io, new Map()))
+      expect(fork.result.answer).toBe('SMOKE')
+      const sent = JSON.parse(p.calls[0]!.init.body)
+      expect(JSON.stringify(sent.system)).toContain(c.system)
+      expect(sent.tools.map((t: any) => t.name)).toEqual(c.tools)
+      expect(st.gets).toEqual(['fork-1', c.parent])
+    }
+  })
+
+  test("after a reload a listed subagent (or one the list cannot tell) never takes the main loop's entry", async () => {
+    const listings: Array<() => Promise<AgentRef[] | undefined>> = [async () => [{ id: 'ag-1', type: 'general-purpose' }], async () => undefined]
+    for (const agents of listings) {
+      resetShadow()
+      const st = sessionState()
+      st.kv.set('main', STORED)
+      const eng = threadEngine([continueBody])
+      const p = provider([{ status: 200, text: textReply }])
+      const io = { fetch: p.fetch, sleep: sleeper().sleep, signal: new AbortController().signal, history: async () => history, agents, ...st.io() }
+      const sub = await drain(routedStep(e(1, { agentId: 'ag-1' }), eng.next, route, cfg({ zai: 'k-zai-1' }), io, new Map()))
+      expect(sub.result.answer).toContain('/clear')
+      expect(p.calls.length).toBe(0)
+      expect(st.gets).toEqual(['ag-1'])
+    }
+  })
+
+  test('a good read hydrates memory: a later continue reads nothing', async () => {
+    resetShadow()
+    const st = sessionState()
+    st.kv.set('main', STORED)
+    const eng = threadEngine([continueBody, continueBody])
+    const p = provider([{ status: 200, text: textReply }])
+    const threads = new Map<string, ThreadState>()
+    const signal = new AbortController().signal
+    // No history this time: the clear error, but the entry is in memory now.
+    const lost = await drain(routedStep(e(1), eng.next, route, cfg({ zai: 'k-zai-1' }), { fetch: p.fetch, sleep: sleeper().sleep, signal, ...st.io() }, threads))
+    expect(lost.result.answer).toContain('/clear')
+    expect(threads.get('main')).toEqual({ system: SYS, tools: [BASH, LATE], base: undefined })
+    const ok = await drain(routedStep(e(2), eng.next, route, cfg({ zai: 'k-zai-1' }), { fetch: p.fetch, sleep: sleeper().sleep, signal, history: async () => history, ...st.io() }, threads))
+    expect(ok.result.answer).toBe('SMOKE')
+    expect(st.gets).toEqual(['main'])
+  })
+
+  test('the capture writes the entry; an unchanged step writes nothing; a tools change writes again', async () => {
+    resetShadow()
+    const st = sessionState()
+    const NEW = { name: 'mcp__x__new', description: 'new', input_schema: { type: 'object' } }
+    const adding = { ...continueBody, messages: [...continueBody.messages, { role: 'system', content: [{ type: 'tool_addition', tool: { type: 'tool_definition', definition: NEW } }] }] }
+    const eng = threadEngine([createBody, continueBody, adding])
+    const p = provider([{ status: 200, text: toolReply }, { status: 200, text: toolReply }, { status: 200, text: textReply }])
+    const threads = new Map<string, ThreadState>()
+    const io = { fetch: p.fetch, sleep: sleeper().sleep, signal: new AbortController().signal, ...st.io() }
+    await drain(routedStep(e(0), eng.next, route, cfg({ zai: 'k-zai-1' }), io, threads))
+    await tick()
+    expect(st.sets).toEqual([['main', STORED]])
+    await drain(routedStep(e(1), eng.next, route, cfg({ zai: 'k-zai-1' }), io, threads))
+    await tick()
+    expect(st.sets.length).toBe(1)
+    await drain(routedStep(e(2), eng.next, route, cfg({ zai: 'k-zai-1' }), io, threads))
+    await tick()
+    expect(st.sets.length).toBe(2)
+    expect((st.kv.get('main') as any).tools.map((t: any) => t.name)).toEqual(['Bash', 'mcp__x__late', 'mcp__x__new'])
+  })
+
+  test('a capture write that did not land is written again by the recorded step', async () => {
+    resetShadow()
+    const st = sessionState({ set: n => (n === 1 ? 'fail' : 'ok') })
+    const eng = threadEngine([createBody])
+    const p = provider([{ status: 200, text: toolReply }])
+    const io = { fetch: p.fetch, sleep: sleeper().sleep, signal: new AbortController().signal, ...st.io() }
+    await drain(routedStep(e(0), eng.next, route, cfg({ zai: 'k-zai-1' }), io, new Map()))
+    expect(st.sets.length).toBe(2)
+    expect(st.kv.get('main')).toEqual(STORED)
+  })
+
+  test('a failing, slow or size-rejected set: the steps work from memory', async () => {
+    const modes = [{ set: () => 'fail' as const }, { set: () => 'hang' as const, fireAtOnce: true }]
+    for (const mode of modes) {
+      resetShadow()
+      const st = sessionState(mode)
+      const eng = threadEngine([createBody, continueBody])
+      const p = provider([{ status: 200, text: toolReply }, { status: 200, text: textReply }])
+      const threads = new Map<string, ThreadState>()
+      const io = { fetch: p.fetch, sleep: sleeper().sleep, signal: new AbortController().signal, ...st.io() }
+      await drain(routedStep(e(0), eng.next, route, cfg({ zai: 'k-zai-1' }), io, threads))
+      const second = await drain(routedStep(e(1), eng.next, route, cfg({ zai: 'k-zai-1' }), io, threads))
+      expect(second.result.answer).toBe('SMOKE')
+      const sent = JSON.parse(p.calls[1]!.init.body)
+      expect(sent.messages.map((m: any) => m.role)).toEqual(['user', 'assistant', 'user'])
+      expect(st.sets.length).toBeGreaterThan(0)
+      expect(st.kv.has('main')).toBe(false)
+    }
+  })
+
+  test('a model switch writes a tombstone: an unprefixed step then a routed continue is the clear error, with and without a reload', async () => {
+    for (const reload of [false, true]) {
+      resetShadow()
+      const st = sessionState()
+      const eng = threadEngine([createBody, continueBody])
+      const p = provider([{ status: 200, text: toolReply }, { status: 200, text: textReply }])
+      const s = { usage: new Map(), threads: new Map<string, ThreadState>() }
+      const signal = new AbortController().signal
+      await drain(routedStep(e(0), eng.next, route, cfg({ zai: 'k-zai-1' }), { fetch: p.fetch, sleep: sleeper().sleep, signal, ...st.io() }, s.threads))
+      await tick()
+      onUnprefixedStep(s, undefined, st.clear)
+      onUnprefixedStep(s, undefined, st.clear)
+      await tick()
+      expect(st.kv.get('main')).toEqual({ v: 1, cleared: true })
+      if (reload) {
+        st.reload()
+        s.threads = new Map()
+      }
+      const lost = await drain(routedStep(e(1), eng.next, route, cfg({ zai: 'k-zai-1' }), { fetch: p.fetch, sleep: sleeper().sleep, signal, history: async () => history, ...st.io() }, s.threads))
+      expect([reload, lost.result.answer.includes('/clear')]).toEqual([reload, true])
+      expect(p.calls.length).toBe(1)
+      expect(st.sets.map(([, v]) => v)).toEqual([STORED, { v: 1, cleared: true }])
+    }
+  })
+
+  test('after a reload, a model switch with nothing in memory still writes one tombstone per key', async () => {
+    resetShadow()
+    const st = sessionState()
+    st.kv.set('main', STORED)
+    const s = { usage: new Map(), threads: new Map<string, ThreadState>() }
+    for (let i = 0; i < 3; i++) onUnprefixedStep(s, undefined, st.clear)
+    await tick()
+    expect(st.sets).toEqual([['main', { v: 1, cleared: true }]])
+    const eng = threadEngine([continueBody])
+    const p = provider([{ status: 200, text: textReply }])
+    const io = { fetch: p.fetch, sleep: sleeper().sleep, signal: new AbortController().signal, history: async () => history, ...st.io() }
+    const lost = await drain(routedStep(e(1), eng.next, route, cfg({ zai: 'k-zai-1' }), io, s.threads))
+    expect(lost.result.answer).toContain('/clear')
+    expect(p.calls.length).toBe(0)
   })
 })

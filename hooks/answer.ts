@@ -31,6 +31,7 @@ import { missingKeyMessage, secretsOf, type Config } from './config.ts'
 import { withContextHint } from './context.ts'
 import { localError, type ErrorReply } from './errors.ts'
 import { maxOutputTokens } from './limits.ts'
+import type { LoopEntry } from './loop-store.ts'
 import { ANTHROPIC_ROWS, complete as anthropicComplete } from './providers/anthropic.ts'
 import { complete as openaiComplete, targetFor } from './providers/openai.ts'
 import { buildRequest, type ProviderRequest } from './request.ts'
@@ -61,7 +62,9 @@ export type AnswerStep = {
 // `next.signal` (Esc, the hook settling, its budget); `recovery` gives what a
 // continue with no known conversation is rebuilt from (session history, a
 // forked loop's state); `transport` names the transport behind `fetch`
-// (`fetch`, the default, is `$.http.fetch` with the host's 30 s limit).
+// (`fetch`, the default, is `$.http.fetch` with the host's 30 s limit);
+// `saveLoop` mirrors the loop's system prompt and tools in the session's
+// state (loop-store.ts).
 export type AnswerIO = {
   fetch: Fetch
   sleep: Sleep
@@ -69,6 +72,7 @@ export type AnswerIO = {
   timeoutMs?: number
   recovery?: (body: any) => Promise<Recovery>
   transport?: 'curl' | 'fetch'
+  saveLoop?: (key: string, entry: LoopEntry) => Promise<void>
 }
 
 export class OutboundRefused extends Error {}
@@ -161,8 +165,24 @@ async function recoveryOf(io: AnswerIO, body: any): Promise<Recovery> {
 }
 
 // The handler for a captured shadow request of `job`'s loop. Resolves to the
-// SSE answer for the engine; never rejects.
+// SSE answer for the engine; never rejects. The system prompt and tools kept
+// at capture are mirrored in the loop store once the answer is handed
+// (detached: no latency for the shadow request, never a failure).
 export async function answerShadow(job: AnswerJob, body: any, step: AnswerStep, io: AnswerIO): Promise<string> {
+  const kept: { entry?: LoopEntry } = {}
+  const answer = await answerCaptured(job, body, step, io, kept)
+  const entry = kept.entry
+  if (entry && io.saveLoop) {
+    try {
+      io.saveLoop(loopKeyOf(step.event.agentId), entry).catch(() => {})
+    } catch {
+      // Memory only.
+    }
+  }
+  return answer
+}
+
+async function answerCaptured(job: AnswerJob, body: any, step: AnswerStep, io: AnswerIO, kept: { entry?: LoopEntry }): Promise<string> {
   const { event, route, config, threads } = step
   const secrets = secretsOf(config)
   const name = routeLabel(route)
@@ -189,6 +209,8 @@ export async function answerShadow(job: AnswerJob, body: any, step: AnswerStep, 
     // and anchors only once the step records its delivered reply.
     recordStep(threads, key, resolved.body, [], {})
     dropBase(threads, key)
+    const now = threads.get(key)
+    if (now) kept.entry = { system: now.system, tools: now.tools }
     const request = buildRequest(normalizeBody(resolved.body), route.model, maxOutputTokens(event.model))
     const out = await raceCall(io.sleep, io.signal, () => target.send(request), io.timeoutMs)
     switch (out.kind) {
