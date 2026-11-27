@@ -17,7 +17,8 @@ are in `README.md`; the engine behaviour the design depends on is in
   the engine's request and answers it with the provider's reply.
   `hooks/sse.ts`: reply → Anthropic SSE, the empty stub, `sameDelivery`.
 - `hooks/route.ts`: model-id prefix parsing. `hooks/config.ts`: keys, custom
-  endpoints, context windows, `autoModeClassifier` from `options` + env.
+  endpoints, context windows, `autoModeClassifier` from `options` + env +
+  the plugin's config file.
 - `hooks/shadow.ts`: the per-loop job registry, the refusal rules and the
   classifier exception. `hooks/thread.ts`:
   per-loop conversation state for message-thread continues, body normalization.
@@ -41,10 +42,20 @@ are in `README.md`; the engine behaviour the design depends on is in
 - Hooks have the shape `($, e, next)`; `turn.step` is
   `async function* ($, e, next)` and passes unprefixed models through with
   `return yield* next(e)` untouched.
-- Config is read only from `register`'s `options` and env (`$.env.get` with
-  literal names). A `/config` change reloads the module; no live `$.config`
-  reads. Never call `$.session.authorize()` or set `init.auth`: routed calls
-  bill the configured key, never the subscription.
+- Config is read only from `register`'s `options`, env (`$.env.get` with
+  literal names) and the plugin's own file
+  `${CLAUDE_CONFIG_DIR or HOME/.claude}/provider-router.json`
+  (`customEndpoints`, `contextWindows`, `autoModeClassifier`; key fields there
+  are ignored with a warning). A `/config` change reloads the module; no live
+  `$.config` reads. The file does not reload it: `hooks/config.ts`
+  (`reloadFileIfChanged`, `refreshWithin`) re-checks its `mtimeMs` only at a
+  routed step's start, at `/providers` and, bounded at 1 s, for a request
+  that reached rule 3 and matches the classifier predicate; env keys are kept
+  across a re-read. Merge rules in the `config.ts` header: a non-empty list
+  option wins, else the file's; the classifier is on only when no source says
+  otherwise (a bad, unreadable or unchecked file is off). Never call
+  `$.session.authorize()` or set `init.auth`: routed calls bill the
+  configured key, never the subscription.
 - **The shadow capture fails closed.** Do not weaken the rules in
   `hooks/shadow.ts` (rule order in its header): strict match; one pending job
   per loop held until the stream ends; refuse every unmatched shadow-model
@@ -65,10 +76,13 @@ are in `README.md`; the engine behaviour the design depends on is in
   marker is a header a hook above the router could write, and `next.origin`
   proves who raised the request, not that it is unmodified; the
   `autoModeClassifier: false` opt-out (session-wide flags plus the reload
-  rule in `shadow.ts`) removes the exception. Any change there needs a test
-  asserting zero network calls. The `http.fetch` hook carries a `.catch`
-  (`shadowFetchFailed`, which never evaluates the predicate and never grants
-  the exception) and the `turn.step` hook a try/catch plus `.catch`: a
+  rule in `shadow.ts`) removes the exception; set in the config file it acts
+  without a reload, from the next classifier request (rule 3 awaits
+  `classifierAllowed`; only its literal `true` grants). Any change there
+  needs a test asserting zero network calls. The `http.fetch` hook carries a
+  `.catch` (`shadowFetchFailed`, which never evaluates the predicate, never
+  grants the exception and never re-reads the file: its opt-out refusal
+  applies unless the cached merged value is `true`) and the `turn.step` hook a try/catch plus `.catch`: a
   failing hook must never let a shadow request, a prefixed model or (under
   the opt-out) an engine request reach the network or the engine.
 - **The provider send is guarded after the shadow rules** (`hooks/answer.ts`):

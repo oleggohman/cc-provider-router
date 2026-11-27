@@ -328,6 +328,169 @@ describe('the registered http.fetch hook', () => {
   })
 })
 
+// The plugin's own config file (config.ts) as register wires it: re-read by
+// mtime at a routed step's start, at /providers, and before the classifier
+// predicate grants the exception; no reload, so the session flags stay.
+describe('the config file, through the registered hooks', () => {
+  const HOME = '/home/tester'
+  const PATH = `${HOME}/.claude/provider-router.json`
+  const SHADOW_URL = 'https://api.anthropic.com/v1/messages?beta=true'
+  const classifierBody = { max_tokens: 64, messages: [{ role: 'user', content: '<transcript>x</transcript>' }], metadata: { user_id: 'u' }, model: 'claude-sonnet-5', stop_sequences: ['</severity>'], system: [{ type: 'text', text: 'You are a security monitor for autonomous AI coding agents.' }], thinking: { type: 'disabled' } }
+  const classifierEv = () => ({
+    url: SHADOW_URL,
+    init: { method: 'POST', headers: { 'content-type': 'application/json', 'x-claude-code-session-id': 'sess-1', 'anthropic-beta': 'claude-code-20250219,auto-mode-classifier-2026-07-16' }, body: JSON.stringify(classifierBody) },
+  })
+
+  function registeredAll(options: Record<string, unknown> = {}) {
+    const hooks = new Map<string, { hook: any; failed?: any }>()
+    const on = (name: string, ...rest: any[]) => {
+      const entry = { hook: rest[rest.length - 1], failed: undefined as any }
+      hooks.set(name, entry)
+      return { catch: (h: any) => void (entry.failed = h) }
+    }
+    register(on as any, options as any)
+    return (name: string) => hooks.get(name)!
+  }
+
+  // A `$` with env (HOME, no keys), an in-memory config file and a curl that
+  // answers `--version`; every stat counted, no network beneath.
+  function file$(initial?: { text: string; mtimeMs: number; error?: string }) {
+    const disk: { entry?: { text: string; mtimeMs: number; error?: string } } = { entry: initial }
+    const calls = { stat: 0, read: 0, fetch: 0 }
+    const $ = {
+      env: { get: async (n: string) => (n === 'HOME' ? HOME : undefined) },
+      fs: {
+        stat: async (p: string) => {
+          calls.stat++
+          if (p !== PATH || !disk.entry) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+          return { kind: 'file', size: disk.entry.text.length, mtimeMs: disk.entry.mtimeMs, isLink: false }
+        },
+        exists: async (p: string) => p === PATH && !!disk.entry,
+        read: async (_p: string) => {
+          calls.read++
+          if (!disk.entry) throw new Error('ENOENT')
+          if (disk.entry.error) throw new Error(disk.entry.error)
+          return disk.entry.text
+        },
+      },
+      process: {
+        spawn: (_req: any) => {
+          let done = false
+          return { [Symbol.asyncIterator]: () => ({ next: async () => (done ? { done: true, value: { code: 0, signal: null } } : ((done = true), { done: false, value: { stream: 'stdout', text: 'curl 8.7.1\n' } })) }) }
+        },
+      },
+      clock: { sleep: () => new Promise<void>(() => undefined) },
+      http: { fetch: async () => (calls.fetch++, { status: 599, ok: false, headers: {}, text: '' }) },
+    }
+    return { $, disk, calls }
+  }
+
+  function network() {
+    const calls: any[] = []
+    const next = Object.assign((e: any) => (calls.push(e), { value: { status: 200, ok: true, headers: {}, text: '{"network":true}' } }), {
+      origin: { plugin: 'engine', tier: 'core' },
+      signal: new AbortController().signal,
+      called: false,
+      error: { kind: 'throw', budget: 100 },
+    })
+    return { calls, next }
+  }
+
+  const status = (out: any) => out.value?.status
+  const passed = (out: any) => out.value?.text === '{"network":true}'
+
+  test('file false with no step seen: the classifier request is refused, zero network calls', async () => {
+    resetShadow()
+    const hooks = registeredAll()
+    const f = file$({ text: JSON.stringify({ autoModeClassifier: false }), mtimeMs: 1 })
+    const net = network()
+    expect(status(await hooks('http.fetch').hook(f.$, classifierEv(), net.next))).toBe(400)
+    expect(net.calls.length).toBe(0)
+    expect(f.calls.fetch).toBe(0)
+  })
+
+  test('file changed to false mid-session: the next classifier request is refused with no routed step between; back to true grants the next', async () => {
+    resetShadow()
+    noteStep(true)
+    const hooks = registeredAll()
+    const f = file$({ text: JSON.stringify({ autoModeClassifier: true }), mtimeMs: 1 })
+    const net = network()
+    const fetchHook = hooks('http.fetch')
+    expect(passed(await fetchHook.hook(f.$, classifierEv(), net.next))).toBe(true)
+    f.disk.entry = { text: JSON.stringify({ autoModeClassifier: false }), mtimeMs: 2 }
+    expect(status(await fetchHook.hook(f.$, classifierEv(), net.next))).toBe(400)
+    // The refresh updated the value the .catch reads too.
+    expect(status(await fetchHook.failed(undefined, classifierEv(), net.next))).toBe(400)
+    expect(net.calls.length).toBe(1)
+    f.disk.entry = { text: JSON.stringify({ autoModeClassifier: true }), mtimeMs: 3 }
+    expect(passed(await fetchHook.hook(f.$, classifierEv(), net.next))).toBe(true)
+    expect(net.calls.length).toBe(2)
+    resetShadow()
+  })
+
+  test('an unreadable file or invalid JSON: refused, zero network calls', async () => {
+    for (const entry of [{ text: '{}', mtimeMs: 1, error: 'EACCES' }, { text: '{ nope', mtimeMs: 1 }]) {
+      resetShadow()
+      noteStep(true)
+      const hooks = registeredAll()
+      const f = file$(entry)
+      const net = network()
+      expect(status(await hooks('http.fetch').hook(f.$, classifierEv(), net.next))).toBe(400)
+      expect(net.calls.length).toBe(0)
+    }
+    resetShadow()
+  })
+
+  test('the classifier check stats the file once per request; unchanged it is not read again; other engine requests never stat it', async () => {
+    resetShadow()
+    const hooks = registeredAll()
+    const f = file$({ text: JSON.stringify({ autoModeClassifier: true }), mtimeMs: 1 })
+    const net = network()
+    const fetchHook = hooks('http.fetch')
+    await fetchHook.hook(f.$, classifierEv(), net.next)
+    await fetchHook.hook(f.$, classifierEv(), net.next)
+    expect(f.calls.stat).toBe(2)
+    expect(f.calls.read).toBe(1)
+    const other = { url: SHADOW_URL, init: { method: 'POST', headers: { 'x-claude-code-session-id': 's' }, body: JSON.stringify({ model: 'claude-haiku-4-5', messages: [] }) } }
+    await fetchHook.hook(f.$, other, net.next)
+    expect(f.calls.stat).toBe(2)
+  })
+
+  test('a routed step re-reads a changed file at its start and updates the fetch hook\'s value in the same step', async () => {
+    resetShadow()
+    const hooks = registeredAll()
+    const f = file$({ text: JSON.stringify({ autoModeClassifier: true }), mtimeMs: 1 })
+    const net = network()
+    // No openai key: the step ends with its local error before the engine.
+    const engineNext = Object.assign(async function* () {}, { signal: new AbortController().signal })
+    const out = await drain(hooks('turn.step').hook(f.$, step('openai:gpt-5'), engineNext))
+    expect(JSON.stringify(out.chunks)).toContain('OPENAI_API_KEY')
+    expect(f.calls.stat).toBe(1)
+    f.disk.entry = { text: JSON.stringify({ autoModeClassifier: false }), mtimeMs: 2 }
+    await drain(hooks('turn.step').hook(f.$, step('openai:gpt-5'), engineNext))
+    expect(f.calls.stat).toBe(2)
+    expect(f.calls.read).toBe(2)
+    // The .catch (which never re-reads) now refuses the classifier request.
+    expect(status(await hooks('http.fetch').failed(undefined, classifierEv(), net.next))).toBe(400)
+    expect(net.calls.length).toBe(0)
+    resetShadow()
+  })
+
+  test('/providers re-reads a changed file and shows the config-file line', async () => {
+    const hooks = registeredAll()
+    const f = file$()
+    const run = async () => ((await hooks('command.run').hook(f.$, { command: 'providers', args: '' })) as any).text as string
+    expect(await run()).toContain(`config file: ${PATH} (missing)`)
+    f.disk.entry = { text: JSON.stringify({ autoModeClassifier: false }), mtimeMs: 1 }
+    let text = await run()
+    expect(text).toContain(`config file: ${PATH} (loaded)`)
+    expect(text).toContain('autoModeClassifier: off')
+    f.disk.entry = { text: '{ nope', mtimeMs: 2 }
+    text = await run()
+    expect(text).toMatch(new RegExp(`config file: ${PATH} \\(error: [^)]+\\)`))
+  })
+})
+
 test('/providers shows the autoModeClassifier option and the classifier counters', { options: { autoModeClassifier: false } }, async ($, on) => {
   on('env.get', () => ({ value: undefined }) as any)
   const r: any = await ($ as any).command.run({ command: 'providers', args: '' })

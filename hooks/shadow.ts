@@ -37,7 +37,14 @@
 // 3. it matches the auto-mode classifier predicate (isClassifierRequest):
 //    passed when the autoModeClassifier option is on; with it off, refused
 //    once a step was routed since the module loaded, or while no step was
-//    seen at all (a reload clears both flags), else treated as rule 4/5;
+//    seen at all (a reload clears both flags), else treated as rule 4/5.
+//    "On" is the merged value of the options and the plugin's config file
+//    (config.ts), re-checked for this request (ShadowOptions
+//    classifierAllowed). A change in the file does not reload the module, so
+//    the flags stay: a switch to false refuses the next classifier request at
+//    once (no routed step needed in between, once one was routed or while
+//    none was seen); a switch back to true grants it from the next request;
+//    a file that cannot be read or checked in time counts as off;
 // 4. any other engine request of a loop with a pending job: refused;
 // 5. anything else: passed.
 // The predicate marks the engine's classifier traffic; it is not payload
@@ -104,8 +111,23 @@ const breaker = { engineSeen: 0, blind: false }
 // fresh module refuses classifier requests until it has seen a step.
 const session = { routedSeen: false, stepSeen: false }
 
-// The fetch hook's view of the plugin options.
-export type ShadowOptions = { readonly autoModeClassifier: boolean }
+// The fetch hook's view of the plugin options. `autoModeClassifier`: the
+// cached merged value (register.ts updates it after each config-file check),
+// the only one the `.catch` reads. `classifierAllowed`: the merged value after
+// an mtime-checked re-read of the config file, bounded by its caller; rule 3
+// awaits it when given, and only its literal `true` grants the exception (a
+// rejection or any other answer is off).
+export type ShadowOptions = { autoModeClassifier: boolean; readonly classifierAllowed?: () => Promise<boolean> }
+
+// Rule 3's switch: off unless the answer is `true`.
+async function classifierAllowed(opts: ShadowOptions | null | undefined): Promise<boolean> {
+  try {
+    if (typeof opts?.classifierAllowed !== 'function') return opts?.autoModeClassifier === true
+    return (await opts.classifierAllowed()) === true
+  } catch {
+    return false
+  }
+}
 
 const BLIND = "routing is off: this plugin saw no engine request for a routed step (an organization guard may hide Claude Code's requests), so none is sent; it resumes once the plugin sees a Claude Code request, or restart Claude Code"
 
@@ -392,7 +414,7 @@ export async function shadowFetch<E extends FetchEvent, R>(e: E, next: ((e: E) =
   if (pending.size > 0 && unreadable(e, body)) return { value: refuse() }
   // 3. The auto-mode classifier.
   if (isClassifierRequest(e, next)) {
-    if (opts?.autoModeClassifier === true) {
+    if (await classifierAllowed(opts)) {
       counters.classifierPassed++
       return next(e)
     }

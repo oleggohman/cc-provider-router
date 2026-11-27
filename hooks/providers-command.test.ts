@@ -52,6 +52,21 @@ describe('statusText', () => {
     expect(off).not.toContain('autoModeClassifier: on')
   })
 
+  test('the config file line: loaded, missing, error with its reason; absent without a file state', () => {
+    const p = '/home/tester/.claude/provider-router.json'
+    expect(statusText(cfg({}, { file: { path: p, status: 'loaded' } }), STATS)).toContain(`config file: ${p} (loaded)`)
+    expect(statusText(cfg({}, { file: { path: p, status: 'missing' } }), STATS)).toContain(`config file: ${p} (missing)`)
+    expect(statusText(cfg({}, { file: { path: p, status: 'error', error: 'invalid JSON' } }), STATS)).toContain(`config file: ${p} (error: invalid JSON)`)
+    expect(statusText(cfg({}, { file: { path: undefined, status: 'missing' } }), STATS)).toContain('config file: (neither CLAUDE_CONFIG_DIR nor HOME is set) (missing)')
+    expect(statusText(cfg({}), STATS)).not.toContain('config file:')
+  })
+
+  test('the config file line never shows a key', () => {
+    const t = statusText(cfg({ openai: OA }, { file: { path: `/home/${OA}/provider-router.json`, status: 'error', error: `read failed ${OA}` } }), STATS)
+    expect(t).toContain('config file:')
+    expect(t).not.toContain(OA)
+  })
+
   test('classifier requests passed and refused, from the counters', () => {
     const t = statusText(cfg({}), { ...STATS, classifierPassed: 3, classifierRefused: 1 })
     expect(t).toContain('classifier requests: passed 3, refused 1')

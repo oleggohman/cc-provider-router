@@ -1,15 +1,36 @@
 // Configuration: API keys, custom endpoints, context windows and the
 // auto-mode classifier option.
-// Read once per module load from `register` options (/config) and env.
-// A /config change reloads the module, so there are no live config reads.
-// Key values never appear in warnings or messages.
+//
+// Sources: `register` options (/config, /plugin configure), env, and the
+// plugin's own JSON file `${CLAUDE_CONFIG_DIR or HOME/.claude}/provider-router.json`
+// (customEndpoints, contextWindows, autoModeClassifier; never keys).
+// Options and env are read once per module load (a /config change reloads
+// the module); the env part, keys included, is kept across file re-reads.
+// The file does not reload the module: register.ts re-checks its mtimeMs at a
+// routed step's start, at /providers and before the classifier exception is
+// granted (reloadFileIfChanged, refreshWithin).
+//
+// Merge: a list option that is non-empty wins, else the file's list (both
+// through the same parsers and the credentials-in-URL check). The classifier
+// is on only when no source says otherwise: `false` or an invalid value in
+// the options or the file, or a file that cannot be read or parsed, turns it
+// off. A missing file is options + env only; a bad file keeps the previous
+// good file's values with the classifier off. Key fields in the file are
+// ignored with a warning, unknown fields warn.
+//
+// Key values never appear in warnings or messages; file errors never quote
+// the file's text.
 
+import { redact } from './errors.ts'
 import type { SimpleProvider } from './route.ts'
 
 // Every built-in provider needs a key.
 export type KeyedProvider = SimpleProvider
 
 export type CustomEndpoint = { url: string; key: string | undefined }
+
+// What /providers shows of the config file.
+export type ConfigFileView = { path: string | undefined; status: ConfigFileStatus; error?: string }
 
 export type Config = {
   keys: Partial<Record<KeyedProvider, string>>
@@ -18,10 +39,21 @@ export type Config = {
   // Let the engine's auto-mode classifier requests through (shadow.ts).
   autoModeClassifier: boolean
   warnings: string[]
+  // The config file, when one is tracked (register.ts always tracks it).
+  file?: ConfigFileView
 }
 
 // Minimal view of `$` this module needs; env names must be string literals.
 type Env = { env: { get: (name: string) => Promise<string | undefined> } }
+
+type FsStat = { kind: string; size: number; mtimeMs: number }
+type FileEnv = Env & {
+  fs: {
+    stat: (path: string) => Promise<FsStat>
+    exists: (path: string) => Promise<boolean>
+    read: (path: string) => Promise<unknown>
+  }
+}
 
 type Options = Readonly<Record<string, string | number | boolean | readonly string[]>>
 
@@ -66,7 +98,10 @@ function splitPair(raw: string, at: 'first' | 'last'): { name: string; value: st
 // `true` / `false` as booleans or strings. Any other value turns it off, the
 // stricter choice: classifier requests are then refused once a step was routed.
 export function autoModeClassifierOf(options: Options): boolean {
-  const v = options.autoModeClassifier
+  return switchOn(options.autoModeClassifier)
+}
+
+function switchOn(v: unknown): boolean {
   return v === undefined || v === true || v === 'true'
 }
 
@@ -74,7 +109,186 @@ function knownSwitch(v: unknown): boolean {
   return v === undefined || v === true || v === false || v === 'true' || v === 'false'
 }
 
-export async function loadConfig($: Env, options: Options): Promise<Config> {
+// ---------------------------------------------------------------------------
+// The config file.
+
+export const CONFIG_FILE_NAME = 'provider-router.json'
+// `$.fs.read` rejects larger files; checked from the stat first.
+export const CONFIG_FILE_MAX_BYTES = 4 * 1024 * 1024
+// How long a classifier request waits for the file check (register.ts).
+export const CONFIG_FILE_TIMEOUT_MS = 1000
+
+const FILE_LABEL = CONFIG_FILE_NAME
+const FILE_FIELDS = new Set(['customEndpoints', 'contextWindows', 'autoModeClassifier'])
+const KEY_FIELDS = new Set(Object.values(KEY_SOURCES).map(s => s.field))
+
+// `unread`: never checked (or every check timed out) this module load.
+export type ConfigFileStatus = 'unread' | 'missing' | 'loaded' | 'error'
+
+// A good file's fields (only the three known ones) and its warnings.
+export type FileValues = { fields: { customEndpoints?: unknown; contextWindows?: unknown; autoModeClassifier?: unknown }; warnings: string[] }
+
+// The file's state for one module load. `path` is resolved once; `mtimeMs` is
+// that of the version last checked (good or bad); `good` the last good
+// file's values, kept while a later version is bad, dropped when the file
+// goes missing. `pending`: the check in flight, shared by concurrent callers.
+export type ConfigFile = {
+  resolved: boolean
+  path: string | undefined
+  status: ConfigFileStatus
+  error?: string
+  mtimeMs?: number
+  good?: FileValues
+  version: number
+  pending?: Promise<boolean>
+}
+
+export function newConfigFile(): ConfigFile {
+  return { resolved: false, path: undefined, status: 'unread', version: 0 }
+}
+
+// The file's fields and warnings; an error for invalid JSON or a non-object
+// (never quoting the text: it may hold a key).
+export function parseConfigFile(text: string): { ok: true; values: FileValues } | { ok: false; error: string } {
+  let j: unknown
+  try {
+    j = JSON.parse(text)
+  } catch {
+    return { ok: false, error: 'invalid JSON' }
+  }
+  if (j === null || typeof j !== 'object' || Array.isArray(j)) return { ok: false, error: 'expected a JSON object' }
+  const fields: FileValues['fields'] = {}
+  const warnings: string[] = []
+  for (const [k, v] of Object.entries(j as Record<string, unknown>)) {
+    if (KEY_FIELDS.has(k) || /api_?key$/i.test(k)) {
+      warnings.push(`${FILE_LABEL}: ${k} ignored: keys are read from env or /config, never from this file`)
+    } else if (!FILE_FIELDS.has(k)) {
+      warnings.push(`${FILE_LABEL}: unknown field ${k} ignored`)
+    } else if (k === 'autoModeClassifier') {
+      fields.autoModeClassifier = v
+      if (!knownSwitch(v)) warnings.push(`${FILE_LABEL}: autoModeClassifier: expected true or false; the classifier is off`)
+    } else if (!Array.isArray(v)) {
+      warnings.push(`${FILE_LABEL}: ${k}: expected a list of strings; ignored`)
+    } else {
+      fields[k as 'customEndpoints' | 'contextWindows'] = v
+    }
+  }
+  return { ok: true, values: { fields, warnings } }
+}
+
+// The file's path: `CLAUDE_CONFIG_DIR` as given, else `HOME/.claude`;
+// undefined when neither is set.
+async function configFilePath($: Env): Promise<string | undefined> {
+  const dir = str(await $.env.get('CLAUDE_CONFIG_DIR')).replace(/\/+$/, '')
+  if (dir) return `${dir}/${CONFIG_FILE_NAME}`
+  const home = str(await $.env.get('HOME')).replace(/\/+$/, '')
+  return home ? `${home}/.claude/${CONFIG_FILE_NAME}` : undefined
+}
+
+// An fs error as shown: its errno code alone, never its message.
+function codeOf(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code
+  return typeof code === 'string' && /^E[A-Z]+$/.test(code) ? ` (${code})` : ''
+}
+
+function setState(file: ConfigFile, status: ConfigFileStatus, extra: { error?: string; mtimeMs?: number; good?: FileValues | null } = {}): boolean {
+  file.status = status
+  file.error = extra.error
+  file.mtimeMs = extra.mtimeMs
+  if (extra.good !== undefined) file.good = extra.good ?? undefined
+  file.version++
+  return true
+}
+
+// Checks the file and re-reads it when its mtimeMs changed (or its state
+// did: appeared, went missing, became unstat-able). Updates `file` in place;
+// true when anything changed. Never rejects: a failure is the `error` state.
+export async function reloadFileIfChanged($: FileEnv, file: ConfigFile): Promise<boolean> {
+  try {
+    if (!file.resolved) {
+      file.path = await configFilePath($)
+      file.resolved = true
+    }
+  } catch {
+    return file.status === 'error' && file.error === 'cannot resolve its path' ? false : setState(file, 'error', { error: 'cannot resolve its path' })
+  }
+  const path = file.path
+  if (path === undefined) return file.status === 'missing' ? false : setState(file, 'missing', { good: null })
+  let st: FsStat
+  try {
+    st = await $.fs.stat(path)
+  } catch (err) {
+    let exists = true
+    try {
+      exists = await $.fs.exists(path)
+    } catch {
+      exists = true
+    }
+    if (!exists) return file.status === 'missing' ? false : setState(file, 'missing', { good: null })
+    const error = `cannot stat it${codeOf(err)}`
+    return file.status === 'error' && file.error === error && file.mtimeMs === undefined ? false : setState(file, 'error', { error })
+  }
+  if ((file.status === 'loaded' || file.status === 'error') && file.mtimeMs !== undefined && file.mtimeMs === st?.mtimeMs) return false
+  const mtimeMs = typeof st?.mtimeMs === 'number' ? st.mtimeMs : undefined
+  if (st?.kind !== 'file') return setState(file, 'error', { error: 'not a regular file', mtimeMs })
+  if (!(st.size <= CONFIG_FILE_MAX_BYTES)) return setState(file, 'error', { error: 'over 4 MiB', mtimeMs })
+  let text: unknown
+  try {
+    text = await $.fs.read(path)
+  } catch (err) {
+    return setState(file, 'error', { error: `unreadable${codeOf(err)}`, mtimeMs })
+  }
+  if (typeof text !== 'string') return setState(file, 'error', { error: 'unreadable', mtimeMs })
+  const parsed = parseConfigFile(text)
+  if (!parsed.ok) return setState(file, 'error', { error: parsed.error, mtimeMs })
+  return setState(file, 'loaded', { mtimeMs, good: parsed.values })
+}
+
+// reloadFileIfChanged bounded at `ms` (`$.clock.sleep`): true when the check
+// finished in time, false on the timeout (the check goes on; a later call
+// shares it). Concurrent calls share one check. Never rejects.
+export async function refreshWithin($: FileEnv & { clock: { sleep: (ms: number, opts?: { signal?: AbortSignal }) => Promise<void> } }, file: ConfigFile, ms: number): Promise<boolean> {
+  try {
+    if (!file.pending) {
+      const p = reloadFileIfChanged($, file).finally(() => {
+        if (file.pending === p) file.pending = undefined
+      })
+      file.pending = p
+    }
+    const check = file.pending.then(() => true)
+    const stop = new AbortController()
+    const timer = Promise.resolve()
+      .then(() => $.clock.sleep(ms, { signal: stop.signal }))
+      .then(
+        () => false,
+        () => false,
+      )
+    try {
+      return await Promise.race([check, timer])
+    } finally {
+      stop.abort()
+    }
+  } catch {
+    return false
+  }
+}
+
+// The classifier switch from the options and, when tracked, the file: on
+// only when no source says otherwise. A never-read or bad file is off.
+export function classifierOn(options: Options, file?: ConfigFile): boolean {
+  if (!autoModeClassifierOf(options)) return false
+  if (!file || file.status === 'missing') return true
+  if (file.status !== 'loaded') return false
+  return switchOn(file.good?.fields.autoModeClassifier)
+}
+
+// ---------------------------------------------------------------------------
+// Options + env, and the merge.
+
+// The part read from env (and the key options) once per module load.
+export type EnvPart = { keys: Config['keys']; customKeys: Map<string, string>; warnings: string[] }
+
+export async function loadEnv($: Env, options: Options): Promise<EnvPart> {
   const warnings: string[] = []
 
   const envKeys: Record<KeyedProvider, string | undefined> = {
@@ -104,36 +318,64 @@ export async function loadConfig($: Env, options: Options): Promise<Config> {
       customKeys.set(name, key)
     })
   }
+  return { keys, customKeys, warnings }
+}
+
+// A list option when non-empty, else the file's list; `label` names the
+// source in warnings.
+function listSource(options: Options, field: 'customEndpoints' | 'contextWindows', file?: ConfigFile): { items: string[]; label: string } {
+  const own = list(options[field])
+  if (own.length > 0 || !file || file.status === 'missing') return { items: own, label: field }
+  return { items: list(file.good?.fields[field]), label: `${FILE_LABEL} ${field}` }
+}
+
+// The merged config: the env part (kept across file re-reads), the options
+// and, when tracked, the file. Warnings are redacted with the keys.
+export function buildConfig(env: EnvPart, options: Options, file?: ConfigFile): Config {
+  const warnings = [...env.warnings]
 
   const custom = new Map<string, CustomEndpoint>()
-  list(options.customEndpoints).forEach((raw, i) => {
+  const endpoints = listSource(options, 'customEndpoints', file)
+  endpoints.items.forEach((raw, i) => {
     const { name, value } = splitPair(raw, 'first')
     const url = value.replace(/\/+$/, '')
     if (!NAME_RE.test(name) || !/^https?:\/\/[^\s]+$/.test(url)) {
-      warnings.push(`customEndpoints entry ${i + 1} skipped: expected name=http(s)://url`)
+      warnings.push(`${endpoints.label} entry ${i + 1} skipped: expected name=http(s)://url`)
       return
     }
     // Credentials in the URL would reach error text (and the transcript).
     if (/^https?:\/\/[^\s/]*@/.test(url)) {
-      warnings.push(`customEndpoints entry ${i + 1} skipped: credentials in the URL are not allowed; put the key in env ROUTER_CUSTOM_API_KEYS`)
+      warnings.push(`${endpoints.label} entry ${i + 1} skipped: credentials in the URL are not allowed; put the key in env ROUTER_CUSTOM_API_KEYS`)
       return
     }
-    custom.set(name, { url, key: customKeys.get(name) })
+    custom.set(name, { url, key: env.customKeys.get(name) })
   })
 
   // Exact-id entries; the built-in windows are in limits.ts.
   const contextWindows = new Map<string, number>()
-  list(options.contextWindows).forEach((raw, i) => {
+  const windows = listSource(options, 'contextWindows', file)
+  windows.items.forEach((raw, i) => {
     const { name: model, value } = splitPair(raw, 'last')
     const tokens = model ? Number(value) : NaN
     if (!model || !Number.isInteger(tokens) || tokens <= 0) {
-      warnings.push(`contextWindows entry ${i + 1} skipped: expected model=tokens`)
+      warnings.push(`${windows.label} entry ${i + 1} skipped: expected model=tokens`)
       return
     }
     contextWindows.set(model, tokens)
   })
 
   if (!knownSwitch(options.autoModeClassifier)) warnings.push('autoModeClassifier: expected true or false; the classifier is off')
+  if (file && file.status !== 'missing' && file.good) warnings.push(...file.good.warnings)
 
-  return { keys, custom, contextWindows, autoModeClassifier: autoModeClassifierOf(options), warnings }
+  const cfg: Config = { keys: env.keys, custom, contextWindows, autoModeClassifier: classifierOn(options, file), warnings }
+  const secrets = secretsOf(cfg)
+  cfg.warnings = warnings.map(w => redact(w, secrets))
+  if (file) cfg.file = { path: file.path, status: file.status, ...(file.error ? { error: file.error } : {}) }
+  return cfg
+}
+
+// Options + env, and the file's last checked state when given (loadConfig
+// never reads the file itself: see reloadFileIfChanged).
+export async function loadConfig($: Env, options: Options, file?: ConfigFile): Promise<Config> {
+  return buildConfig(await loadEnv($, options), options, file)
 }

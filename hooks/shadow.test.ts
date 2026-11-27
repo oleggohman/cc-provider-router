@@ -1524,6 +1524,83 @@ describe('reload rule: with the opt-out a fresh module refuses until it has seen
   })
 })
 
+// The config file (config.ts) can switch the classifier without a reload:
+// rule 3 awaits `classifierAllowed()`, the merged value after an
+// mtime-checked re-read; only its literal `true` grants the exception.
+describe('rule 3 awaits classifierAllowed (the config file)', () => {
+  const allowedBy = (answer: () => Promise<unknown>, calls: { n: number } = { n: 0 }) => ({
+    autoModeClassifier: true,
+    classifierAllowed: () => (calls.n++, answer()) as Promise<boolean>,
+  })
+
+  test('false: refused once a step was routed, and with no step seen, zero network calls', async () => {
+    resetShadow()
+    const net = network()
+    expect(refused(await fetchVia(net, classifier(STAGE1), allowedBy(async () => false)))).toBe(true)
+    noteStep(true)
+    expect(refused(await fetchVia(net, classifier(STAGE1), allowedBy(async () => false)))).toBe(true)
+    expect(net.calls.length).toBe(0)
+    resetShadow()
+  })
+
+  test('a rejection or a non-boolean answer counts as off, zero network calls', async () => {
+    resetShadow()
+    noteStep(true)
+    const net = network()
+    for (const answer of [async () => Promise.reject(new Error('read failed')), async () => 'true', async () => 1, async () => undefined]) {
+      expect(refused(await fetchVia(net, classifier(STAGE1), allowedBy(answer)))).toBe(true)
+    }
+    const throwing = { autoModeClassifier: true, classifierAllowed: () => {
+      throw new Error('sync throw')
+    } }
+    expect(refused(await fetchVia(net, classifier(STAGE1), throwing as any))).toBe(true)
+    expect(net.calls.length).toBe(0)
+    resetShadow()
+  })
+
+  test('true grants the exception even when the cached value says off; the switch acts per request', async () => {
+    resetShadow()
+    noteStep(true)
+    const net = network()
+    let on = true
+    const opts = { autoModeClassifier: false, classifierAllowed: async () => on }
+    expect(passed(await fetchVia(net, classifier(STAGE1), opts))).toBe(true)
+    on = false
+    expect(refused(await fetchVia(net, classifier(STAGE1), opts))).toBe(true)
+    on = true
+    expect(passed(await fetchVia(net, classifier(STAGE1), opts))).toBe(true)
+    expect(net.calls.length).toBe(2)
+    resetShadow()
+  })
+
+  test('asked only for a request that reaches rule 3 and matches the predicate', async () => {
+    resetShadow()
+    const net = network()
+    const calls = { n: 0 }
+    const opts = allowedBy(async () => true, calls)
+    await fetchVia(net, engineReq(CONVERSATION), opts)
+    await fetchVia(net, classifier({ ...STAGE1, model: 'openai:gpt-5' }), opts)
+    await fetchVia(net, classifier(STAGE1, { agent: 'ag-1' }), opts)
+    await fetchVia(net, classifier(STAGE1), opts, 'other-plugin')
+    expect(calls.n).toBe(0)
+    await fetchVia(net, classifier(STAGE1), opts)
+    expect(calls.n).toBe(1)
+    resetShadow()
+  })
+
+  test('the .catch never asks it: off-unless-true of the cached value alone', async () => {
+    resetShadow()
+    noteStep(true)
+    const net = network()
+    const calls = { n: 0 }
+    const out: any = await shadowFetchFailed(classifier(STAGE1), Object.assign(nextFrom(net, 'engine'), { called: false }), { autoModeClassifier: false, classifierAllowed: async () => (calls.n++, true) } as any)
+    expect(refused(out.value)).toBe(true)
+    expect(calls.n).toBe(0)
+    expect(net.calls.length).toBe(0)
+    resetShadow()
+  })
+})
+
 describe('http.fetch .catch with the classifier exception', () => {
   // `next` of a .catch: the network beneath, the host-set origin, whether the
   // hook had already passed the request on, and why it failed.

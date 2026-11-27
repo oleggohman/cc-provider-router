@@ -261,12 +261,12 @@ found two bugs, and the user asked for three changes:
 - Modify: `hooks/register.test.ts`, `hooks/shadow.test.ts`, `hooks/providers-command.test.ts`, `hooks/secrets.test.ts`
 - Modify: `CLAUDE.md` (config sources rule), `hooks/config.ts` header
 
-- [ ] failing tests (merge matrix): file only; options only; options non-empty list wins; options default `[]` + file list → file; options default `true` + file `false` → off; file `true` + options `false` → off; invalid value in either → off; key field in file → ignored + warning; unknown field → warning; credentials in a file URL → skipped + warning; file over 4 MiB → error
-- [ ] failing tests (re-read): changed `mtimeMs` re-read at a routed step, at `/providers` and before the classifier predicate; unchanged not re-read; missing → options + env; bad at startup → classifier off; bad later → previous good values + classifier off; env keys kept across a re-read
-- [ ] failing tests (fail closed, zero network): file `false` with no step seen → classifier request refused; file changed to `false` mid-session → next classifier request refused with no routed step between; unreadable file → refused
-- [ ] implement (`loadConfig` file part, top-level `reloadFileIfChanged($, ...)`, mutable `shadowOptions`, rule 3 await)
-- [ ] `/providers` config-file line; no key in any new output (`secrets.test.ts`)
-- [ ] update CLAUDE.md config rule; tests, tsc, validate pass
+- [x] failing tests (merge matrix): file only; options only; options non-empty list wins; options default `[]` + file list → file; options default `true` + file `false` → off; file `true` + options `false` → off; invalid value in either → off; key field in file → ignored + warning; unknown field → warning; credentials in a file URL → skipped + warning; file over 4 MiB → error
+- [x] failing tests (re-read): changed `mtimeMs` re-read at a routed step, at `/providers` and before the classifier predicate; unchanged not re-read; missing → options + env; bad at startup → classifier off; bad later → previous good values + classifier off; env keys kept across a re-read
+- [x] failing tests (fail closed, zero network): file `false` with no step seen → classifier request refused; file changed to `false` mid-session → next classifier request refused with no routed step between; unreadable file → refused
+- [x] implement (`loadConfig` file part, top-level `reloadFileIfChanged($, ...)`, mutable `shadowOptions`, rule 3 await) (`loadEnv` + `buildConfig` split so a re-read keeps the env part; `refreshWithin` bounds every check at 1 s and shares one in-flight check; a never-checked file counts as off)
+- [x] `/providers` config-file line; no key in any new output (`secrets.test.ts`)
+- [x] update CLAUDE.md config rule; tests, tsc, validate pass
 
 ### Task 6: Investigate `/model` picker rows from a plugin
 

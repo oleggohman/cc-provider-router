@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { maybeCompact, recordUsage, withContextHint, type UsageMap } from './context.ts'
 import { providerSend } from './answer.ts'
-import { KEY_SOURCES, loadConfig, missingKeyMessage, secretsOf } from './config.ts'
+import { KEY_SOURCES, loadConfig, missingKeyMessage, newConfigFile, reloadFileIfChanged, secretsOf } from './config.ts'
 import { localError, providerError } from './errors.ts'
-import { listModels, providersCommand } from './providers-command.ts'
+import { listModels, providersCommand, statusText } from './providers-command.ts'
 import { routedStep } from './register.ts'
 import { resetShadow, shadowStats } from './shadow.ts'
 import { curlFetch, type Spawn, type SpawnChunk, type SpawnRequest } from './transport.ts'
@@ -76,6 +76,33 @@ describe('no key value in any output', () => {
     const c = await loadConfig(env, OPTIONS)
     expect(c.warnings.length >= 3).toBe(true)
     assertClean('warnings', [c.warnings, missingKeyMessage('openai'), missingKeyMessage('anthropic'), missingKeyMessage('zai'), missingKeyMessage('xai')])
+  })
+
+  test('the config file: key fields, bad entries, read errors and invalid JSON never echo a key; /providers shows its line clean', async () => {
+    const path = '/home/t/.claude/provider-router.json'
+    const texts = [
+      JSON.stringify({ openaiApiKey: KEYS.openai, zaiApiKey: KEYS.zai, [`${KEYS.gw}`]: 1, customEndpoints: [`gw=https://u:${KEYS.gw}@gw.example/v1`, `bad=${KEYS.anthropic}`], contextWindows: [`m=${KEYS.xai}`], autoModeClassifier: KEYS.openai }),
+      `{"openaiApiKey": "${KEYS.openai}", broken`,
+    ]
+    for (const text of texts) {
+      const $ = {
+        env: { get: async (n: string) => (n === 'HOME' ? '/home/t' : ENV[n]) },
+        fs: { stat: async () => ({ kind: 'file', size: text.length, mtimeMs: 1, isLink: false }), exists: async () => true, read: async () => text },
+      }
+      const file = newConfigFile()
+      await reloadFileIfChanged($, file)
+      const c = await loadConfig($, OPTIONS, file)
+      expect(c.file?.path).toBe(path)
+      assertClean('config file', [c.warnings, c.file, await providersCommand('', c, echoingProvider(200).fetch, shadowStats(), sleeper().sleep)])
+    }
+    const failing = {
+      env: { get: async (n: string) => (n === 'HOME' ? '/home/t' : ENV[n]) },
+      fs: { stat: async () => ({ kind: 'file', size: 2, mtimeMs: 1, isLink: false }), exists: async () => true, read: async () => Promise.reject(new Error(`EACCES ${ALL.join(' ')}`)) },
+    }
+    const file = newConfigFile()
+    await reloadFileIfChanged(failing, file)
+    expect(file.status).toBe('error')
+    assertClean('config file read error', [file.error, statusText(await loadConfig(failing, OPTIONS, file), shadowStats())])
   })
 
   test('routed steps: provider errors echoing the key, thrown errors, success', async () => {

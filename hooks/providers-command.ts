@@ -4,7 +4,7 @@
 // No discovery at session start, no cache, no status line.
 
 import { raceCall, type FetchResponse, type Sleep } from './call.ts'
-import { KEY_SOURCES, secretsOf, type Config, type KeyedProvider } from './config.ts'
+import { KEY_SOURCES, secretsOf, type Config, type ConfigFileView, type KeyedProvider } from './config.ts'
 import { localError, providerError, redact } from './errors.ts'
 import { ANTHROPIC_ROWS, ANTHROPIC_VERSION, authHeader, type AnthropicRow } from './providers/anthropic.ts'
 import { OPENAI_BASE, XAI_BASE } from './providers/openai.ts'
@@ -51,6 +51,13 @@ function shownUrl(url: string): string {
   return url.replace(/^(https?:\/\/)[^/@\s]*@/, '$1')
 }
 
+// The plugin's config file (config.ts): its path and whether it was loaded.
+function configFileLine(f: ConfigFileView): string {
+  const path = f.path ?? '(neither CLAUDE_CONFIG_DIR nor HOME is set)'
+  const state = f.status === 'error' ? `error: ${f.error ?? 'unknown'}` : f.status === 'unread' ? 'not read yet' : f.status
+  return `config file: ${path} (${state})`
+}
+
 // `transport`: the provider transport this module load uses (transport.ts),
 // when known.
 export function statusText(cfg: Config, stats: ShadowCounters, transport?: TransportKind): string {
@@ -63,6 +70,7 @@ export function statusText(cfg: Config, stats: ShadowCounters, transport?: Trans
   }
   if (cfg.custom.size === 0) lines.push('  custom: none (add name=url to the /config field customEndpoints)')
   if (transport) lines.push(transportLine(transport))
+  if (cfg.file) lines.push(configFileLine(cfg.file))
   lines.push(`autoModeClassifier: ${cfg.autoModeClassifier ? 'on' : 'off (auto mode refuses its classifier requests once a routed step ran, or before any step)'}`)
   lines.push(`classifier requests: passed ${stats.classifierPassed ?? 0}, refused ${stats.classifierRefused ?? 0}`)
   lines.push(`shadow: shadowLeaks ${stats.shadowLeaks}, shadowRefused ${stats.shadowRefused}`)

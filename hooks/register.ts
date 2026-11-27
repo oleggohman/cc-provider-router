@@ -7,7 +7,19 @@ import type { Register } from 'claude-code'
 import { answerShadow, providerSend, type AnswerJob } from './answer.ts'
 import { DEFAULT_TIMEOUT_MS, type Fetch, type FetchSide, type Sleep } from './call.ts'
 import type { Reply } from './chunks.ts'
-import { autoModeClassifierOf, loadConfig, secretsOf, type Config } from './config.ts'
+import {
+  CONFIG_FILE_TIMEOUT_MS,
+  autoModeClassifierOf,
+  buildConfig,
+  classifierOn,
+  loadEnv,
+  newConfigFile,
+  refreshWithin,
+  secretsOf,
+  type Config,
+  type ConfigFile,
+  type EnvPart,
+} from './config.ts'
 import { maybeCompact, recordUsage, type UsageMap } from './context.ts'
 import { PREFIX, errorChunks, localError, sanitize } from './errors.ts'
 import { clearLoop, loadLoop, newLoopStore, saveLoop, type LoopEntry, type LoopStore } from './loop-store.ts'
@@ -111,16 +123,63 @@ async function readAgents($: any): Promise<AgentRef[] | undefined> {
   }
 }
 
-// The config, loaded once per module load. A rejected load is not kept: the
-// next call loads again (e.g. after an env read was refused once).
-type ConfigCache = { config?: Promise<Config> }
+// The config: the env part loaded once per module load (a rejected load is
+// not kept: the next call loads again, e.g. after an env read was refused
+// once), the config file's state (config.ts, re-checked only by freshConfig
+// and classifierAllowed), and the merged config built from both, rebuilt when
+// either changed.
+type ConfigCache = { env?: Promise<EnvPart>; file?: ConfigFile; built?: { env: EnvPart; version: number; config: Config } }
 
-function cachedConfig($: any, options: Parameters<Register>[1], cache: ConfigCache): Promise<Config> {
-  cache.config ??= loadConfig($, options).catch(err => {
-    cache.config = undefined
+function fileOf(cache: ConfigCache): ConfigFile {
+  cache.file ??= newConfigFile()
+  return cache.file
+}
+
+function envOf($: any, options: Parameters<Register>[1], cache: ConfigCache): Promise<EnvPart> {
+  cache.env ??= loadEnv($, options).catch(err => {
+    cache.env = undefined
     throw err
   })
-  return cache.config
+  return cache.env
+}
+
+// The merged config as last checked: no file system call.
+async function cachedConfig($: any, options: Parameters<Register>[1], cache: ConfigCache): Promise<Config> {
+  const env = await envOf($, options, cache)
+  const file = fileOf(cache)
+  const b = cache.built
+  if (b && b.env === env && b.version === file.version) return b.config
+  const config = buildConfig(env, options, file)
+  cache.built = { env, version: file.version, config }
+  return config
+}
+
+// The config after an mtime-checked re-read of the config file (bounded at
+// 1 s; a timed-out check leaves the last state), with the fetch hook's
+// cached classifier value updated in the same step. Env keys are kept (the
+// env part is loaded first, so a failed env read fails the step as before).
+async function freshConfig($: any, options: Parameters<Register>[1], cache: ConfigCache, shadowOptions: ShadowOptions): Promise<Config> {
+  await envOf($, options, cache)
+  const file = fileOf(cache)
+  await refreshWithin($, file, CONFIG_FILE_TIMEOUT_MS)
+  shadowOptions.autoModeClassifier = classifierOn(options, file)
+  return cachedConfig($, options, cache)
+}
+
+// Rule 3's question for a request that matches the classifier predicate: the
+// merged switch after an mtime-checked re-read, bounded at 1 s. A check that
+// did not finish in time is off; the fetch hook's cached value follows the
+// file's state. Never rejects (shadow.ts treats a rejection as off anyway).
+async function classifierAllowed($: any, options: Parameters<Register>[1], cache: ConfigCache, shadowOptions: ShadowOptions): Promise<boolean> {
+  try {
+    const file = fileOf(cache)
+    const done = await refreshWithin($, file, CONFIG_FILE_TIMEOUT_MS)
+    const on = classifierOn(options, file)
+    shadowOptions.autoModeClassifier = on
+    return done && on
+  } catch {
+    return false
+  }
 }
 
 // The provider transport this module load uses: curl when `curl --version`
@@ -148,23 +207,31 @@ export async function fetchSide($: any, signal: AbortSignal, transport: Transpor
 
 // Provider router: routes each model request by its model id's prefix.
 // Unprefixed models go to the engine untouched (the signed-in subscription).
-// Config comes from `options` (a /config change reloads this module) and env,
-// read on the first routed step; a failed read is retried on the next one.
+// Config comes from `options` (a /config change reloads this module), env,
+// read on the first routed step (a failed read is retried on the next one),
+// and the plugin's config file, re-checked by mtime without a reload
+// (config.ts).
 export const register: Register = (on, options) => {
   const cache: ConfigCache = {}
   const transport: TransportCache = {}
   const state: LoopState = { usage: new Map(), threads: new Map() }
   // The loop store's write chains and last writes, per module load.
   const loops: LoopStore = newLoopStore()
-  // Read from the options alone (no env), so the fetch hook has it at once.
+  // The merged classifier switch as last checked: from the options alone until
+  // the config file was first checked, so the fetch hook's `.catch` has a
+  // value at once; updated after every check (freshConfig, classifierAllowed).
   const shadowOptions: ShadowOptions = { autoModeClassifier: autoModeClassifierOf(options) }
 
   // Shadow capture: answers the engine's shadow requests locally and refuses
   // every request that could be one, or that names a router-prefixed model;
-  // lets the auto-mode classifier through per the option (see shadow.ts).
+  // lets the auto-mode classifier through per the merged option (see
+  // shadow.ts), checked against the config file for that request alone.
   // Fail closed: a guard that fails is otherwise skipped and the request goes on.
   // A captured request's handler gets this hook's provider transport.
-  on('http.fetch', async ($, e, next) => shadowFetch(e, next, shadowOptions, () => fetchSide($, next.signal, transport, cache, options)) as any).catch((_$, e, next) => shadowFetchFailed(e, next, shadowOptions) as any)
+  on('http.fetch', async ($, e, next) => {
+    const opts: ShadowOptions = { autoModeClassifier: shadowOptions.autoModeClassifier, classifierAllowed: () => classifierAllowed($, options, cache, shadowOptions) }
+    return shadowFetch(e, next, opts, () => fetchSide($, next.signal, transport, cache, options)) as any
+  }).catch((_$, e, next) => shadowFetchFailed(e, next, shadowOptions) as any)
 
   on('turn.step', async function* ($, e, next) {
     const model = classifyModel(e.model)
@@ -182,7 +249,7 @@ export const register: Register = (on, options) => {
         dropBase(state.threads, key)
         return yield* errorChunks(e, localError(model.prefix, `malformed model id "${e.model}": use ${ID_FORMS}`))
       }
-      const cfg = await cachedConfig($, options, cache)
+      const cfg = await freshConfig($, options, cache, shadowOptions)
       secrets = secretsOf(cfg)
       const io: StepIO = {
         fetch: (url, init) => $.http.fetch(url, init),
@@ -240,7 +307,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'providers' }, async ($, e) => {
     let secrets: string[] = []
     try {
-      const cfg = await cachedConfig($, options, cache)
+      const cfg = await freshConfig($, options, cache, shadowOptions)
       secrets = secretsOf(cfg)
       let kind: TransportKind | undefined
       try {

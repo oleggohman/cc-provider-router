@@ -1,5 +1,18 @@
 import { describe, expect, test } from 'claude-code/testing'
-import { autoModeClassifierOf, loadConfig, missingKeyMessage, secretsOf } from './config.ts'
+import {
+  CONFIG_FILE_MAX_BYTES,
+  autoModeClassifierOf,
+  buildConfig,
+  classifierOn,
+  loadConfig,
+  loadEnv,
+  missingKeyMessage,
+  newConfigFile,
+  refreshWithin,
+  reloadFileIfChanged,
+  secretsOf,
+  type ConfigFile,
+} from './config.ts'
 
 // A stand-in for `$` that holds only `env`: touching any other noun throws,
 // which proves config comes from options + env alone. (The test kit's `$` is
@@ -169,6 +182,281 @@ describe('autoModeClassifier option', () => {
   test('env does not set it: config comes from the option alone', async () => {
     const c = await loadConfig(fakeEnv({ AUTO_MODE_CLASSIFIER: 'false' }), EMPTY)
     expect(c.autoModeClassifier).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The plugin's own config file, `${CLAUDE_CONFIG_DIR or HOME/.claude}/provider-router.json`.
+
+const HOME = '/home/tester'
+const PATH = `${HOME}/.claude/provider-router.json`
+
+// A fake `$` with env, an in-memory file system and a clock: `files` maps a
+// path to its text and mtime (or `error`, a read that fails); every stat and
+// read is counted. `clock.sleep` resolves at once unless `hangClock`.
+function fakeFs(vars: Record<string, string> = { HOME }, files: Record<string, { text?: string; mtimeMs: number; size?: number; error?: string; kind?: string }> = {}, over: { hangStat?: boolean; hangClock?: boolean } = {}) {
+  const calls = { stat: 0, read: 0, exists: 0, env: [] as string[] }
+  const $ = {
+    env: { get: async (n: string) => (calls.env.push(n), vars[n]) },
+    fs: {
+      stat: async (p: string): Promise<any> => {
+        calls.stat++
+        if (over.hangStat) return new Promise(() => undefined)
+        const f = files[p]
+        if (!f) throw Object.assign(new Error(`ENOENT: no such file ${p}`), { code: 'ENOENT' })
+        return { kind: f.kind ?? 'file', size: f.size ?? (f.text ?? '').length, mtimeMs: f.mtimeMs, isLink: false }
+      },
+      exists: async (p: string) => (calls.exists++, p in files),
+      read: async (p: string) => {
+        calls.read++
+        const f = files[p]
+        if (!f) throw new Error('ENOENT')
+        if (f.error) throw new Error(f.error)
+        return f.text
+      },
+    },
+    clock: { sleep: (_ms: number) => (over.hangClock ? new Promise<void>(() => undefined) : Promise.resolve()) },
+  }
+  return { $, calls, files }
+}
+
+const json = (v: unknown) => JSON.stringify(v)
+
+async function fileConfig(text: string | undefined, options: Record<string, any> = EMPTY, vars: Record<string, string> = { HOME }) {
+  const f = fakeFs(vars, text === undefined ? {} : { [PATH]: { text, mtimeMs: 1 } })
+  const file = newConfigFile()
+  await reloadFileIfChanged(f.$, file)
+  return { cfg: await loadConfig(f.$, options, file), file, f }
+}
+
+describe('config file: merge with the options', () => {
+  test('file only: lists and the classifier switch from the file', async () => {
+    const { cfg } = await fileConfig(json({ customEndpoints: ['gw=https://gw.example/v1'], contextWindows: ['custom:gw:m=128000'], autoModeClassifier: true }), {})
+    expect(cfg.custom.get('gw')?.url).toBe('https://gw.example/v1')
+    expect(cfg.contextWindows.get('custom:gw:m')).toBe(128000)
+    expect(cfg.autoModeClassifier).toBe(true)
+    expect(cfg.warnings).toEqual([])
+    expect(cfg.file).toEqual({ path: PATH, status: 'loaded' })
+  })
+
+  test('options only (no file): as without the file', async () => {
+    const { cfg } = await fileConfig(undefined, { ...EMPTY, customEndpoints: ['a=http://a/v1'] })
+    expect([...cfg.custom.keys()]).toEqual(['a'])
+    expect(cfg.autoModeClassifier).toBe(true)
+    expect(cfg.file).toEqual({ path: PATH, status: 'missing' })
+  })
+
+  test('a non-empty options list wins over the file', async () => {
+    const { cfg } = await fileConfig(json({ customEndpoints: ['f=http://f/v1'], contextWindows: ['m=1'] }), { ...EMPTY, customEndpoints: ['o=http://o/v1'], contextWindows: ['n=2'] })
+    expect([...cfg.custom.keys()]).toEqual(['o'])
+    expect([...cfg.contextWindows.keys()]).toEqual(['n'])
+  })
+
+  test('the options default [] leaves the file list in place', async () => {
+    const { cfg } = await fileConfig(json({ customEndpoints: ['f=http://f/v1'] }), { customEndpoints: [], contextWindows: [], autoModeClassifier: true })
+    expect([...cfg.custom.keys()]).toEqual(['f'])
+  })
+
+  test('options default true + file false: off', async () => {
+    const { cfg } = await fileConfig(json({ autoModeClassifier: false }), { ...EMPTY, autoModeClassifier: true })
+    expect(cfg.autoModeClassifier).toBe(false)
+  })
+
+  test('file true + options false: off', async () => {
+    const { cfg } = await fileConfig(json({ autoModeClassifier: true }), { ...EMPTY, autoModeClassifier: false })
+    expect(cfg.autoModeClassifier).toBe(false)
+  })
+
+  test('an invalid value in either source: off, with a warning', async () => {
+    for (const v of ['yes', 0, null, ['true']]) {
+      const { cfg } = await fileConfig(json({ autoModeClassifier: v }), EMPTY)
+      expect(cfg.autoModeClassifier).toBe(false)
+      expect(cfg.warnings.some(w => w.includes('provider-router.json') && w.includes('autoModeClassifier'))).toBe(true)
+    }
+    const { cfg } = await fileConfig(json({ autoModeClassifier: true }), { ...EMPTY, autoModeClassifier: 'yes' })
+    expect(cfg.autoModeClassifier).toBe(false)
+  })
+
+  test('a key field in the file is ignored with a warning that never echoes it', async () => {
+    const { cfg } = await fileConfig(json({ openaiApiKey: 'FILEKEYvalue0001', zaiApiKey: 'FILEKEYvalue0002', someOtherApiKey: 'FILEKEYvalue0003' }), EMPTY)
+    expect(cfg.keys).toEqual({})
+    expect(cfg.warnings.length).toBe(3)
+    expect(cfg.warnings.every(w => w.includes('ignored'))).toBe(true)
+    expect(JSON.stringify([...cfg.warnings, cfg.file]).includes('FILEKEYvalue')).toBe(false)
+  })
+
+  test('an unknown field is a warning', async () => {
+    const { cfg } = await fileConfig(json({ customEndpoint: ['x=http://x/v1'] }), EMPTY)
+    expect(cfg.warnings.length).toBe(1)
+    expect(cfg.warnings[0]).toContain('customEndpoint')
+    expect(cfg.custom.size).toBe(0)
+  })
+
+  test('a list field that is not a list is a warning, and ignored', async () => {
+    const { cfg } = await fileConfig(json({ customEndpoints: 'gw=http://gw/v1' }), EMPTY)
+    expect(cfg.custom.size).toBe(0)
+    expect(cfg.warnings[0]).toContain('customEndpoints')
+  })
+
+  test('credentials in a file URL: skipped with a warning that never echoes them', async () => {
+    const { cfg } = await fileConfig(json({ customEndpoints: ['gw=https://user:pass-secret-9@gw.example/v1', 'ok=https://ok.example/v1'] }), EMPTY)
+    expect([...cfg.custom.keys()]).toEqual(['ok'])
+    expect(cfg.warnings.length).toBe(1)
+    expect(cfg.warnings[0]).toContain('provider-router.json customEndpoints entry 1')
+    expect(cfg.warnings[0]).not.toContain('pass-secret')
+  })
+
+  test('custom endpoint keys for file endpoints come from ROUTER_CUSTOM_API_KEYS', async () => {
+    const { cfg } = await fileConfig(json({ customEndpoints: ['gw=https://gw.example/v1'] }), EMPTY, { HOME, ROUTER_CUSTOM_API_KEYS: 'gw=sk-gw-file' })
+    expect(cfg.custom.get('gw')?.key).toBe('sk-gw-file')
+  })
+
+  test('a file over 4 MiB is an error (not read): classifier off', async () => {
+    const f = fakeFs({ HOME }, { [PATH]: { text: '{}', size: CONFIG_FILE_MAX_BYTES + 1, mtimeMs: 1 } })
+    const file = newConfigFile()
+    await reloadFileIfChanged(f.$, file)
+    expect(file.status).toBe('error')
+    expect(file.error).toContain('4 MiB')
+    expect(f.calls.read).toBe(0)
+    expect((await loadConfig(f.$, EMPTY, file)).autoModeClassifier).toBe(false)
+  })
+
+  test('invalid JSON, a non-object, an unreadable file, a directory: errors, classifier off, no file text in the error', async () => {
+    for (const entry of [{ text: '{"autoModeClassifier": true, "x": SECRETTEXT' }, { text: '[1]' }, { text: 'null' }, { text: '{}', error: 'EACCES: permission denied' }, { text: '', kind: 'dir' }]) {
+      const f = fakeFs({ HOME }, { [PATH]: { ...entry, mtimeMs: 1 } })
+      const file = newConfigFile()
+      await reloadFileIfChanged(f.$, file)
+      expect(file.status).toBe('error')
+      expect(String(file.error).includes('SECRETTEXT')).toBe(false)
+      const c = await loadConfig(f.$, EMPTY, file)
+      expect(c.autoModeClassifier).toBe(false)
+      expect(c.file?.status).toBe('error')
+    }
+  })
+
+  test('the path: CLAUDE_CONFIG_DIR wins over HOME; neither set is a missing file without any fs call', async () => {
+    const a = fakeFs({ HOME, CLAUDE_CONFIG_DIR: '/cfg/dir/' }, { '/cfg/dir/provider-router.json': { text: json({ autoModeClassifier: false }), mtimeMs: 1 } })
+    const fa = newConfigFile()
+    await reloadFileIfChanged(a.$, fa)
+    expect(fa.path).toBe('/cfg/dir/provider-router.json')
+    expect(fa.status).toBe('loaded')
+    const b = fakeFs({})
+    const fb = newConfigFile()
+    await reloadFileIfChanged(b.$, fb)
+    expect(fb.status).toBe('missing')
+    expect(b.calls.stat + b.calls.read + b.calls.exists).toBe(0)
+    expect(classifierOn({}, fb)).toBe(true)
+  })
+
+  test('without a file state (loadConfig as before): options + env only', async () => {
+    const c = await loadConfig(fakeEnv({}), EMPTY)
+    expect(c.file).toBe(undefined)
+    expect(c.autoModeClassifier).toBe(true)
+  })
+})
+
+describe('config file: re-read rules', () => {
+  test('a changed mtimeMs is re-read; an unchanged one is not', async () => {
+    const f = fakeFs({ HOME }, { [PATH]: { text: json({ autoModeClassifier: true }), mtimeMs: 1 } })
+    const file = newConfigFile()
+    expect(await reloadFileIfChanged(f.$, file)).toBe(true)
+    expect(await reloadFileIfChanged(f.$, file)).toBe(false)
+    expect(f.calls.read).toBe(1)
+    expect(f.calls.stat).toBe(2)
+    f.files[PATH] = { text: json({ autoModeClassifier: false }), mtimeMs: 2 }
+    expect(await reloadFileIfChanged(f.$, file)).toBe(true)
+    expect(f.calls.read).toBe(2)
+    expect(classifierOn({}, file)).toBe(false)
+  })
+
+  test('the path is resolved once per file state (env read once)', async () => {
+    const f = fakeFs({ HOME })
+    const file = newConfigFile()
+    await reloadFileIfChanged(f.$, file)
+    await reloadFileIfChanged(f.$, file)
+    expect(f.calls.env.filter(n => n === 'HOME').length).toBe(1)
+  })
+
+  test('missing: options + env only; a file that goes missing drops its values', async () => {
+    const f = fakeFs({ HOME }, { [PATH]: { text: json({ customEndpoints: ['f=http://f/v1'], autoModeClassifier: false }), mtimeMs: 1 } })
+    const file = newConfigFile()
+    await reloadFileIfChanged(f.$, file)
+    expect((await loadConfig(f.$, EMPTY, file)).custom.size).toBe(1)
+    delete f.files[PATH]
+    expect(await reloadFileIfChanged(f.$, file)).toBe(true)
+    const c = await loadConfig(f.$, EMPTY, file)
+    expect(c.custom.size).toBe(0)
+    expect(c.autoModeClassifier).toBe(true)
+    expect(c.file?.status).toBe('missing')
+  })
+
+  test('bad at startup: options + env only, classifier off', async () => {
+    const { cfg } = await fileConfig('not json', { ...EMPTY, customEndpoints: ['o=http://o/v1'] })
+    expect([...cfg.custom.keys()]).toEqual(['o'])
+    expect(cfg.autoModeClassifier).toBe(false)
+    expect(cfg.file?.status).toBe('error')
+  })
+
+  test('bad later: the previous good values stay, classifier off until a good file is read', async () => {
+    const f = fakeFs({ HOME }, { [PATH]: { text: json({ customEndpoints: ['f=http://f/v1'], autoModeClassifier: true }), mtimeMs: 1 } })
+    const file = newConfigFile()
+    await reloadFileIfChanged(f.$, file)
+    f.files[PATH] = { text: '{ broken', mtimeMs: 2 }
+    await reloadFileIfChanged(f.$, file)
+    let c = await loadConfig(f.$, EMPTY, file)
+    expect([...c.custom.keys()]).toEqual(['f'])
+    expect(c.autoModeClassifier).toBe(false)
+    expect(c.file?.status).toBe('error')
+    f.files[PATH] = { text: json({ customEndpoints: ['g=http://g/v1'], autoModeClassifier: true }), mtimeMs: 3 }
+    await reloadFileIfChanged(f.$, file)
+    c = await loadConfig(f.$, EMPTY, file)
+    expect([...c.custom.keys()]).toEqual(['g'])
+    expect(c.autoModeClassifier).toBe(true)
+  })
+
+  test('a stat failure on a file that exists is an error (classifier off)', async () => {
+    const f = fakeFs({ HOME }, { [PATH]: { text: '{}', mtimeMs: 1 } })
+    f.$.fs.stat = async () => {
+      throw new Error('EACCES')
+    }
+    const file = newConfigFile()
+    await reloadFileIfChanged(f.$, file)
+    expect(file.status).toBe('error')
+    expect(classifierOn({}, file)).toBe(false)
+  })
+
+  test('env keys are kept across a re-read: buildConfig over the same env part reads no env', async () => {
+    const f = fakeFs({ HOME, OPENAI_API_KEY: 'env-oa' }, { [PATH]: { text: json({ contextWindows: ['m=1'] }), mtimeMs: 1 } })
+    const file = newConfigFile()
+    await reloadFileIfChanged(f.$, file)
+    const envPart = await loadEnv(f.$, EMPTY)
+    const before = f.calls.env.length
+    f.files[PATH] = { text: json({ contextWindows: ['m=2'] }), mtimeMs: 2 }
+    await reloadFileIfChanged(f.$, file)
+    const c = buildConfig(envPart, EMPTY, file)
+    expect(f.calls.env.length).toBe(before)
+    expect(c.keys.openai).toBe('env-oa')
+    expect(c.contextWindows.get('m')).toBe(2)
+  })
+
+  test('a never-read file state counts as off for the classifier (fail closed)', () => {
+    expect(classifierOn({}, newConfigFile())).toBe(false)
+    expect(classifierOn({})).toBe(true)
+  })
+
+  test('refreshWithin: a hung stat times out (false) and leaves the state as it was', async () => {
+    const f = fakeFs({ HOME }, {}, { hangStat: true })
+    const file: ConfigFile = newConfigFile()
+    expect(await refreshWithin(f.$, file, 1000)).toBe(false)
+    expect(file.status).toBe('unread')
+  })
+
+  test('refreshWithin: concurrent refreshes share one stat', async () => {
+    const f = fakeFs({ HOME }, { [PATH]: { text: '{}', mtimeMs: 1 } }, { hangClock: true })
+    const file = newConfigFile()
+    await Promise.all([refreshWithin(f.$, file, 1000), refreshWithin(f.$, file, 1000)])
+    expect(f.calls.stat).toBe(1)
+    expect(file.status).toBe('loaded')
   })
 })
 
