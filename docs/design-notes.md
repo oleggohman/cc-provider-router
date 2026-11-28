@@ -475,9 +475,11 @@ characters, a finite number, a boolean or `null`; no key or string
 containing `provider-router-shadow` or naming a router-prefixed id
 (`<prefix>:` at the start or after a non-id character, as before). Anything
 else fails the predicate; the request is then judged by rules 4 and 5 as
-before. The bounds keep what a passing request can carry small and inert:
-no shadow or routed id, no long text, no deep or huge structure. On the
-observer's record the check sees the same bounds, except that a non-finite
+before. The bounds keep what a passing request can carry bounded and inert:
+no shadow or routed id, no string over 256 characters, no deep structure,
+at most 50000 values (still up to about 12.8 MB of short strings: bounded,
+not small, and no new channel, since `messages` and `system` are not bounded
+either). On the observer's record the check sees the same bounds, except that a non-finite
 number is recorded as `number` (the observer's `deep`, `other` and `?<n>`
 keys fail).
 
