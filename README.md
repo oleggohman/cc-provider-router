@@ -417,8 +417,11 @@ exactly those classifier requests through to Anthropic. No verdict is forged
 and no check is skipped; a call the classifier blocks does not run.
 
 This works on Claude Code 2.1.332: its classifier requests carry a new
-`data_flow` field, which the router accepts only in the shape Claude Code
-was seen to send (any other shape is refused, and auto mode fails closed).
+`data_flow` field, whose shape varies with the session's plugins and MCP
+servers. The router accepts it only within fixed bounds (a plain object at
+most 8 levels deep, short lower-case keys, lists of at most 1024 items, at
+most 50000 values, short strings, numbers, booleans or null, no router model
+id anywhere); anything else is refused, and auto mode fails closed.
 
 - **The classifier runs on your subscription.** Its requests go to the
   Anthropic API on your Claude sign-in, not to a provider key, and they carry

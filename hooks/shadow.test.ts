@@ -4,6 +4,7 @@ import { ID_FORMS, classifyModel } from './route.ts'
 import * as shadow from './shadow.ts'
 import { SHADOW_MODEL, ShadowError, type ShadowStepEvent, beginShadow, closeShadow, endShadow, isEngineRequest, latestJob, loopKeyOf, noteStep, openShadow, resetShadow, sessionFlags, shadowFetch, shadowFetchFailed, shadowStats } from './shadow.ts'
 import { cfg, drain, sleeper, tick, ZERO } from '../tests/harness.ts'
+import { REAL_DATA_FLOW } from '../tests/fixtures/classifier-data-flow.ts'
 
 // The test kit refuses `$.http.fetch` from a test's own hooks, so the engine
 // stand-in sends its requests straight through the mod's `http.fetch` logic
@@ -1295,8 +1296,10 @@ describe('classifier exception: negatives, each refused with zero network calls 
   }
 })
 
-// The classifier's `data_flow` key (Claude Code 2.1.332): the shape recorded
-// in docs/design-notes.md ("Classifier `data_flow`"), with synthetic values.
+// The classifier's `data_flow` key (Claude Code 2.1.332): optional; when
+// present a bounded generic check (docs/design-notes.md, "Classifier
+// `data_flow`"), not an exact shape. DATA_FLOW is the mock runs' shape,
+// REAL_DATA_FLOW a real session's (tests/fixtures/classifier-data-flow.ts).
 const NODE = { id: '00000000-0000-4000-8000-000000000001', type: 'node-type' }
 const DATA_FLOW = {
   complete: false,
@@ -1312,9 +1315,26 @@ const DATA_FLOW = {
 }
 const withFlow = (flow: unknown, body: Record<string, unknown> = STAGE1) => classifier({ ...body, data_flow: flow })
 const edge = (over: Record<string, unknown>) => ({ ...DATA_FLOW.edges[0], ...over })
+// A classifier request whose data_flow is the raw JSON text `flowJson` (for
+// what an object literal cannot carry: an own `__proto__`, 1e999).
+const withRawFlow = (flowJson: string) => classifier(JSON.stringify({ ...STAGE1, data_flow: '@FLOW@' }).replace('"@FLOW@"', flowJson))
+// `levels` nested objects (the data_flow root is level 1), a leaf innermost.
+const nestObjects = (levels: number): unknown => (levels === 1 ? { leaf: 1 } : { a: nestObjects(levels - 1) })
+// The root object holding `levels - 1` nested arrays, a leaf innermost.
+const nestArrays = (levels: number) => {
+  let v: unknown = 1
+  for (let i = 1; i < levels; i++) v = [v]
+  return { a: v }
+}
+const keys = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, i]))
+// Node count: the root, `a`, `arrays` arrays, `arrays * leaves` leaves
+// (2 + 78 + 78 * 640 = 50000, the limit).
+const counted = (arrays: number, leaves: number, extra = 0) => ({
+  a: Array.from({ length: arrays }, (_, i) => Array.from({ length: leaves + (i === 0 ? extra : 0) }, () => 0)),
+})
 
-describe('classifier exception: data_flow (optional, shape-checked)', () => {
-  test('stage 1 and stage 2 with the recorded data_flow shape reach next exactly once each', async () => {
+describe('classifier exception: data_flow (optional, bounded generic check)', () => {
+  test('stage 1 and stage 2 with the mock runs\' data_flow reach next exactly once each', async () => {
     resetShadow()
     const net = network()
     await withJobs(['main'], async () => {
@@ -1324,77 +1344,114 @@ describe('classifier exception: data_flow (optional, shape-checked)', () => {
     expect(net.calls.length).toBe(2)
   })
 
-  test('the minimal recorded form (no incomplete_reasons, empty lists) passes; no data_flow still passes', async () => {
+  test('the real session\'s data_flow (MCP server nodes, null ids, plugin ids) passes with a job pending, stage 1 and 2', async () => {
     resetShadow()
     const net = network()
-    const { incomplete_reasons: _r, ...minimal } = DATA_FLOW
     await withJobs(['main'], async () => {
-      expect(passed(await fetchVia(net, withFlow({ ...minimal, previous_message_ids: [], edges: [] })))).toBe(true)
-      expect(passed(await fetchVia(net, classifier(STAGE1)))).toBe(true)
+      expect(passed(await fetchVia(net, withFlow(REAL_DATA_FLOW)))).toBe(true)
+      expect(passed(await fetchVia(net, withFlow(REAL_DATA_FLOW, STAGE2)))).toBe(true)
     })
     expect(net.calls.length).toBe(2)
     expect(shadowStats().classifierPassed).toBe(2)
   })
 
-  test('lists at the length limit pass', async () => {
+  test('the minimal form (no incomplete_reasons, empty lists), an empty object and no data_flow pass', async () => {
     resetShadow()
     const net = network()
-    const full = { ...DATA_FLOW, edges: Array.from({ length: 1024 }, () => DATA_FLOW.edges[0]), previous_message_ids: Array.from({ length: 1024 }, () => 'msg_1') }
+    const { incomplete_reasons: _r, ...minimal } = DATA_FLOW
     await withJobs(['main'], async () => {
-      expect(passed(await fetchVia(net, withFlow(full)))).toBe(true)
+      expect(passed(await fetchVia(net, withFlow({ ...minimal, previous_message_ids: [], edges: [] })))).toBe(true)
+      expect(passed(await fetchVia(net, withFlow({})))).toBe(true)
+      expect(passed(await fetchVia(net, classifier(STAGE1)))).toBe(true)
     })
-    expect(net.calls.length).toBe(1)
+    expect(net.calls.length).toBe(3)
+    expect(shadowStats().classifierPassed).toBe(3)
   })
 
-  const long = 'x'.repeat(257)
-  const cases: [string, unknown, Record<string, unknown>?][] = [
-    ['data_flow null', null],
-    ['data_flow a string', 'flow'],
-    ['data_flow a number', 1],
-    ['data_flow an array', [DATA_FLOW]],
-    ['data_flow an array of edges', DATA_FLOW.edges],
-    ['an unknown top-level field', { ...DATA_FLOW, extra: {} }],
-    ['an unknown field in an edge', { ...DATA_FLOW, edges: [edge({ extra: 'x' })] }],
-    ['an unknown field in a node', { ...DATA_FLOW, edges: [edge({ source: { ...NODE, extra: 'x' } })] }],
-    ['an unknown field in a trigger', { ...DATA_FLOW, edges: [edge({ trigger: { type: 'event', body: 'x' } })] }],
-    ['an unknown field in derived_from', { ...DATA_FLOW, derived_from: [{ ...NODE, via: 'd', model: 'claude-sonnet-5' }] }],
-    ['an unknown field in the plugin', { ...DATA_FLOW, edges: [edge({ source: { ...NODE, plugin: { type: 'builtin', name: 'x' } } })] }],
-    ['an unknown field in the session', { ...DATA_FLOW, session: { ...DATA_FLOW.session, extra: 1 } }],
-    ['edges over the length limit', { ...DATA_FLOW, edges: Array.from({ length: 1025 }, () => DATA_FLOW.edges[0]) }],
-    ['derived_from over the length limit', { ...DATA_FLOW, derived_from: Array.from({ length: 1025 }, () => DATA_FLOW.derived_from[0]) }],
-    ['previous_message_ids over the length limit', { ...DATA_FLOW, previous_message_ids: Array.from({ length: 1025 }, () => 'msg_1') }],
-    ['incomplete_reasons over the length limit', { ...DATA_FLOW, incomplete_reasons: Array.from({ length: 65 }, () => 1) }],
-    ['a string over the length limit', { ...DATA_FLOW, session: { ...DATA_FLOW.session, id: long } }],
-    ['a non-string id', { ...DATA_FLOW, session: { ...DATA_FLOW.session, id: 1 } }],
-    ['complete as a string', { ...DATA_FLOW, complete: 'false' }],
-    ['incomplete_reasons holding a string', { ...DATA_FLOW, incomplete_reasons: ['1'] }],
-    ['incomplete_reasons holding a non-finite number (null in JSON)', { ...DATA_FLOW, incomplete_reasons: [Infinity] }],
-    ['edges an object', { ...DATA_FLOW, edges: { 0: DATA_FLOW.edges[0] } }],
-    ['an edge with no source', { ...DATA_FLOW, edges: [{ action: 'a', destination: NODE, trigger: { type: 'event' } }] }],
-    ['a node with no type', { ...DATA_FLOW, edges: [edge({ destination: { id: NODE.id } })] }],
-    ['a prefixed model id as a tool name', { ...DATA_FLOW, edges: [edge({ source: { ...NODE, tool_name: 'custom:x:y' } })] }],
-    ['a prefixed model id in previous_message_ids', { ...DATA_FLOW, previous_message_ids: ['zai:glm-5.3'] }],
-    ['a malformed prefix as a node type', { ...DATA_FLOW, edges: [edge({ source: { ...NODE, type: 'openai:' } })] }],
-    ['the shadow model as an id', { ...DATA_FLOW, session: { ...DATA_FLOW.session, id: SHADOW_MODEL } }],
-    ['the shadow model inside a string', { ...DATA_FLOW, edges: [edge({ action: `x-${SHADOW_MODEL}-y` })] }],
-    ['data_flow with another key outside the allowlist', DATA_FLOW, { ...STAGE1, fallbacks: [] }],
+  const atLimit: [string, unknown][] = [
+    ['unknown fields at every level and leaves of any allowed type', { ...DATA_FLOW, extra: { n: null, b: true, x2: [1.5, 'v'] }, edges: [edge({ source: { ...NODE, id: null, server: { type: 't', id: 'i', directory_id: 'd' } } })] }],
+    ['an array of 1024 items', { ...DATA_FLOW, edges: Array.from({ length: 1024 }, () => DATA_FLOW.edges[0]) }],
+    ['an object of 64 keys', keys(64)],
+    ['a key of 64 characters', { [`a${'b'.repeat(63)}`]: 1 }],
+    ['a string of 256 characters', { s: 'x'.repeat(256) }],
+    ['8 nested objects', nestObjects(8)],
+    ['the root and 7 nested arrays', nestArrays(8)],
+    ['50000 nodes in total', counted(78, 640)],
+    ['a provider name without a colon and an id-like text', { type: 'openai', s: 'xzai:glm', t: 'a.custom:x' }],
   ]
-  for (const [name, flow, body] of cases) {
+  for (const [name, flow] of atLimit) {
+    test(`passes at the bound: ${name}`, async () => {
+      resetShadow()
+      const net = network()
+      await withJobs(['main'], async () => {
+        expect(passed(await fetchVia(net, withFlow(flow)))).toBe(true)
+      })
+      expect(net.calls.length).toBe(1)
+    })
+  }
+
+  const cases: [string, () => any][] = [
+    ['data_flow null', () => withFlow(null)],
+    ['data_flow a string', () => withFlow('flow')],
+    ['data_flow a number', () => withFlow(1)],
+    ['data_flow a boolean', () => withFlow(true)],
+    ['data_flow an array', () => withFlow([DATA_FLOW])],
+    ['data_flow an array of edges', () => withFlow(DATA_FLOW.edges)],
+    ['9 nested objects', () => withFlow(nestObjects(9))],
+    ['the root and 8 nested arrays', () => withFlow(nestArrays(9))],
+    ['the real data_flow under 8 more objects', () => withFlow({ a: { b: { c: { d: { e: { f: { g: { h: REAL_DATA_FLOW } } } } } } } })],
+    ['an array of 1025 items', () => withFlow({ ...DATA_FLOW, edges: Array.from({ length: 1025 }, () => DATA_FLOW.edges[0]) })],
+    ['previous_message_ids of 1025 items', () => withFlow({ ...DATA_FLOW, previous_message_ids: Array.from({ length: 1025 }, () => 'msg_1') })],
+    ['an object of 65 keys', () => withFlow(keys(65))],
+    ['a nested object of 65 keys', () => withFlow({ ...DATA_FLOW, session: keys(65) })],
+    ['an upper-case key', () => withFlow({ ...DATA_FLOW, Session: {} })],
+    ['a key with a dash', () => withFlow({ ...DATA_FLOW, edges: [edge({ 'tool-name': 'x' })] })],
+    ['a key starting with a digit', () => withFlow({ '1a': 1 })],
+    ['a key starting with an underscore', () => withFlow({ _a: 1 })],
+    ['an empty key', () => withFlow({ '': 1 })],
+    ['a key of 65 characters', () => withFlow({ [`a${'b'.repeat(64)}`]: 1 })],
+    ['a key `constructor`', () => withFlow({ ...DATA_FLOW, session: { constructor: 'x' } })],
+    ['a key `prototype`', () => withFlow({ prototype: 1 })],
+    ['an own `__proto__` key', () => withRawFlow('{"session":{"__proto__":{"id":"x"}}}')],
+    ['a key with the shadow model', () => withFlow({ [SHADOW_MODEL]: 1 })],
+    ['a key that is a prefixed id', () => withFlow({ 'zai:glm-5.3': 1 })],
+    ['a string of 257 characters', () => withFlow({ ...DATA_FLOW, session: { ...DATA_FLOW.session, id: 'x'.repeat(257) } })],
+    ['a non-finite number (1e999)', () => withRawFlow('{"incomplete_reasons":[1e999]}')],
+    ['a negative non-finite number (-1e999)', () => withRawFlow('{"n":-1e999}')],
+    ['the shadow model as an id', () => withFlow({ ...DATA_FLOW, session: { ...DATA_FLOW.session, id: SHADOW_MODEL } })],
+    ['the shadow model inside a string', () => withFlow({ ...DATA_FLOW, edges: [edge({ action: `x-${SHADOW_MODEL}-y` })] })],
+    ['the shadow model in an array', () => withFlow({ ids: ['a', SHADOW_MODEL] })],
+    ['a prefixed id as a tool name (custom:x:y)', () => withFlow({ ...DATA_FLOW, edges: [edge({ source: { ...NODE, tool_name: 'custom:x:y' } })] })],
+    ['a prefixed id in previous_message_ids (zai:glm-5.3)', () => withFlow({ ...DATA_FLOW, previous_message_ids: ['zai:glm-5.3'] })],
+    ['a malformed prefix as a node type (openai:)', () => withFlow({ ...DATA_FLOW, edges: [edge({ source: { ...NODE, type: 'openai:' } })] })],
+    ['a prefixed id inside a text', () => withFlow({ note: 'use xai:grok-5 now' })],
+    ['a prefixed id in an MCP server node', () => withFlow({ ...REAL_DATA_FLOW, edges: [edge({ source: { type: 'mcp', server: { type: 't', id: 'anthropic:claude-x', directory_id: 'd' } } })] })],
+    ['50001 nodes in total', () => withFlow(counted(78, 640, 1))],
+    ['data_flow with another key outside the allowlist', () => withFlow(DATA_FLOW, { ...STAGE1, fallbacks: [] })],
+    ['the real data_flow with another key outside the allowlist', () => withFlow(REAL_DATA_FLOW, { ...STAGE1, tools: [] })],
+  ]
+  for (const [name, make] of cases) {
     test(`refused with zero network calls: ${name}`, async () => {
       resetShadow()
       const net = network()
       await withJobs(['main'], async () => {
-        expect(refused(await fetchVia(net, withFlow(flow, body)))).toBe(true)
+        expect(refused(await fetchVia(net, make()))).toBe(true)
       })
       expect(net.calls.length).toBe(0)
+      expect(shadowStats().classifierPassed).toBe(0)
     })
   }
 
-  test('isClassifierRequest itself rejects a bad data_flow and accepts the recorded one', () => {
+  test('isClassifierRequest itself rejects a bad data_flow and accepts the real and the mock one', () => {
     const next = { origin: { plugin: 'engine' } } as any
+    expect(shadow.isClassifierRequest(withFlow(REAL_DATA_FLOW), next)).toBe(true)
     expect(shadow.isClassifierRequest(withFlow(DATA_FLOW), next)).toBe(true)
+    expect(shadow.isClassifierRequest(withFlow({ ...DATA_FLOW, extra: 1 }), next)).toBe(true)
     expect(shadow.isClassifierRequest(withFlow(null), next)).toBe(false)
-    expect(shadow.isClassifierRequest(withFlow({ ...DATA_FLOW, extra: 1 }), next)).toBe(false)
+    expect(shadow.isClassifierRequest(withFlow(nestObjects(9)), next)).toBe(false)
+    expect(shadow.isClassifierRequest(withRawFlow('{"__proto__":1}'), next)).toBe(false)
+    // The engine origin stays required whatever the data_flow.
+    expect(shadow.isClassifierRequest(withFlow(REAL_DATA_FLOW), { origin: { plugin: 'other-plugin' } } as any)).toBe(false)
   })
 })
 

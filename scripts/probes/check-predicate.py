@@ -37,42 +37,46 @@ PREFIX = re.compile(r'^(anthropic|openai|zai|xai|custom)(:|$)')
 SHADOW = 'provider-router-shadow'
 CLASSIFIER_SYSTEM = 'You are a security monitor for autonomous AI coding agents.'
 
-# The optional `data_flow` key (hooks/shadow.ts DATA_FLOW, the same rule),
-# checked on the observer's values-free shape of it (`dataFlow`): every
-# required field, no other field, lists within their limits, strings at most
-# FLOW_MAX_STRING long and not naming the shadow model or a prefixed id.
-FLOW_MAX_ITEMS, FLOW_MAX_REASONS, FLOW_MAX_STRING = 1024, 64, 256
-FLOW_NODE = {'req': {'id': 'string', 'type': 'string'}, 'opt': {'plugin': {'req': {'type': 'string'}}, 'tool_name': 'string'}}
-DATA_FLOW = {
-    'req': {
-        'complete': 'boolean',
-        'derived_from': {'list': {'req': {'id': 'string', 'type': 'string', 'via': 'string'}}, 'max': FLOW_MAX_ITEMS},
-        'edges': {'list': {'req': {'action': 'string', 'destination': FLOW_NODE, 'source': FLOW_NODE,
-                                   'trigger': {'req': {'type': 'string'}, 'opt': {'event_id': 'string', 'tool_use_id': 'string'}}}},
-                  'max': FLOW_MAX_ITEMS},
-        'previous_message_ids': {'list': 'string', 'max': FLOW_MAX_ITEMS},
-        'session': {'req': {'id': 'string', 'type': 'string'}},
-    },
-    'opt': {'incomplete_reasons': {'list': 'number', 'max': FLOW_MAX_REASONS}},
-}
+# The optional `data_flow` key (hooks/shadow.ts flowMatches, the same rule),
+# checked on the observer's values-free shape of it (`dataFlow`): a bounded
+# generic check, not an exact shape. The root is an object; at most
+# FLOW_MAX_DEPTH containers deep (the root is level 1); arrays at most
+# FLOW_MAX_ITEMS items, objects at most FLOW_MAX_KEYS keys matching FLOW_KEY
+# (not a prototype name); at most FLOW_MAX_NODES values in all; leaves
+# null, boolean, number or a string of at most FLOW_MAX_STRING characters
+# that names neither the shadow model nor a prefixed id (`:names-id`). The
+# observer's `deep`, `other` and `?<n>` keys fail. A non-finite number is not
+# visible in a shape (the observer writes `number`); hooks/shadow.ts refuses it.
+FLOW_MAX_DEPTH, FLOW_MAX_ITEMS, FLOW_MAX_KEYS, FLOW_MAX_NODES, FLOW_MAX_STRING = 8, 1024, 64, 50000, 256
+FLOW_KEY = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
+FLOW_BAD_KEYS = {'__proto__', 'constructor', 'prototype'}
 STRING_SHAPE = re.compile(r'^string:(\d+)$')
 
 
-def flow_ok(shape, spec):
-    if spec == 'string':
-        m = STRING_SHAPE.match(shape) if isinstance(shape, str) else None
-        return bool(m) and int(m.group(1)) <= FLOW_MAX_STRING
-    if spec in ('boolean', 'number'):
-        return shape == spec
-    if 'list' in spec:
-        items = shape.get('array') if isinstance(shape, dict) and set(shape) == {'array'} else None
-        return isinstance(items, list) and len(items) <= spec['max'] and all(flow_ok(x, spec['list']) for x in items)
-    fields = shape.get('object') if isinstance(shape, dict) and set(shape) == {'object'} else None
-    if not isinstance(fields, dict):
+def flow_bounded(shape, depth, left):
+    left[0] -= 1
+    if left[0] < 0:
         return False
-    opt = spec.get('opt', {})
-    return (all(k in fields and flow_ok(fields[k], s) for k, s in spec['req'].items())
-            and all(k in spec['req'] or (k in opt and flow_ok(fields[k], opt[k])) for k in fields))
+    if isinstance(shape, str):
+        if shape in ('null', 'boolean', 'number'):
+            return True
+        m = STRING_SHAPE.match(shape)
+        return bool(m) and int(m.group(1)) <= FLOW_MAX_STRING
+    if not isinstance(shape, dict) or depth > FLOW_MAX_DEPTH:
+        return False
+    if set(shape) == {'array'} and isinstance(shape['array'], list):
+        items = shape['array']
+        return len(items) <= FLOW_MAX_ITEMS and all(flow_bounded(x, depth + 1, left) for x in items)
+    if set(shape) == {'object'} and isinstance(shape['object'], dict):
+        fields = shape['object']
+        return len(fields) <= FLOW_MAX_KEYS and all(
+            isinstance(k, str) and FLOW_KEY.match(k) and k not in FLOW_BAD_KEYS and SHADOW not in k and not PREFIX.match(k)
+            and flow_bounded(x, depth + 1, left) for k, x in fields.items())
+    return False
+
+
+def flow_ok(shape):
+    return isinstance(shape, dict) and set(shape) == {'object'} and flow_bounded(shape, 1, [FLOW_MAX_NODES])
 
 
 def fails(r):
@@ -97,7 +101,7 @@ def fails(r):
     out += [f'key:{k}' for k in keys if k not in ALLOWED]
     # `data_flow` is the observer's shape of the value (a probe record has
     # none, so a probe record with the key fails here).
-    if 'data_flow' in keys and not flow_ok(r.get('data_flow'), DATA_FLOW):
+    if 'data_flow' in keys and not flow_ok(r.get('data_flow')):
         out.append('data_flow')
     return out
 
@@ -131,7 +135,8 @@ def variants(base):
     yield v('data_flow with no shape', lambda r: r.update(keys=r['keys'] + ['data_flow'], data_flow=None))
     yield v('data_flow null', lambda r: r.update(keys=r['keys'] + ['data_flow'], data_flow='null'))
     yield v('data_flow an array', lambda r: r.update(keys=r['keys'] + ['data_flow'], data_flow={'array': []}))
-    yield v('data_flow with an unknown field', lambda r: r.update(keys=r['keys'] + ['data_flow'], data_flow={'object': {'extra': 'null'}}))
+    yield v('data_flow too deep', lambda r: r.update(keys=r['keys'] + ['data_flow'], data_flow={'object': {'a': 'deep'}}))
+    yield v('data_flow naming an id', lambda r: r.update(keys=r['keys'] + ['data_flow'], data_flow={'object': {'a': 'string:11:names-id'}}))
 
 
 def selftest():
@@ -140,29 +145,61 @@ def selftest():
     node = {'object': {'id': s, 'type': s}}
     edge = {'object': {'action': s, 'destination': node, 'source': {'object': {'id': s, 'type': s, 'tool_name': s, 'plugin': {'object': {'type': s}}}},
                        'trigger': {'object': {'type': s, 'tool_use_id': s}}}}
+    # The features of a real session's record (MCP server node, null id,
+    # plugin id, web lists): tests/fixtures/classifier-data-flow.ts.
+    real = [
+        {'object': {'action': s, 'destination': node, 'source': {'object': {'type': s, 'server': {'object': {'type': s, 'id': s, 'directory_id': s}}, 'tool_name': s}},
+                    'trigger': {'object': {'type': s, 'tool_use_id': s}}}},
+        {'object': {'action': s, 'destination': node, 'source': {'object': {'type': s, 'id': 'null'}}, 'trigger': {'object': {'type': s, 'event_id': s}}}},
+        {'object': {'action': s, 'destination': node, 'source': {'object': {'type': s, 'id': s, 'tool_name': s, 'plugin': {'object': {'type': s, 'id': s}},
+                                                                            'web': {'array': [{'array': ['number']}]}}},
+                    'trigger': {'object': {'type': s, 'event_id': s}}}},
+    ]
 
     def flow(**over):
         fields = {'complete': 'boolean', 'derived_from': {'array': [{'object': {'id': s, 'type': s, 'via': s}}]}, 'edges': {'array': [edge]},
                   'incomplete_reasons': {'array': ['number']}, 'previous_message_ids': {'array': [s]}, 'session': node}
         fields.update(over)
         return {'object': {k: v for k, v in fields.items() if v is not None}}
+
+    def nest(levels):
+        return {'object': {'leaf': 'number'}} if levels == 1 else {'object': {'a': nest(levels - 1)}}
+
+    def keys(n):
+        return {'object': {f'k{i}': 'number' for i in range(n)}}
+
+    def counted(arrays, leaves, extra=0):
+        return {'object': {'a': {'array': [{'array': ['number'] * (leaves + (extra if i == 0 else 0))} for i in range(arrays)]}}}
     cases = [
-        ('recorded shape', flow(), True),
+        ('mock shape', flow(), True),
+        ('real session shape', flow(edges={'array': [edge] + real}), True),
         ('no incomplete_reasons', flow(incomplete_reasons=None), True),
+        ('an unknown field', flow(extra='null'), True),
+        ('an empty object', {'object': {}}, True),
         ('edges at the limit', flow(edges={'array': [edge] * FLOW_MAX_ITEMS}), True),
+        ('64 keys', keys(64), True),
+        ('8 levels', nest(8), True),
+        ('50000 nodes', counted(78, 640), True),
+        ('a string at the limit', flow(session={'object': {'id': 'string:256', 'type': s}}), True),
         ('null', 'null', False),
         ('a string', 'string:4', False),
         ('an array', {'array': [flow()]}, False),
-        ('an unknown field', flow(extra='null'), False),
-        ('an unknown field in an edge', flow(edges={'array': [{'object': {**edge['object'], 'extra': s}}]}), False),
         ('edges over the limit', flow(edges={'array': [edge] * (FLOW_MAX_ITEMS + 1)}), False),
+        ('65 keys', keys(65), False),
+        ('9 levels', nest(9), False),
+        ('the observer past its depth', flow(session={'object': {'a': 'deep'}}), False),
+        ('50001 nodes', counted(78, 640, 1), False),
         ('a string over the limit', flow(session={'object': {'id': 'string:257', 'type': s}}), False),
         ('a string naming an id', flow(previous_message_ids={'array': ['string:11:names-id']}), False),
-        ('no session', flow(session=None), False),
+        ('an unrecorded key (?0)', flow(**{'?0': 'number'}), False),
+        ('an upper-case key', flow(Session=node), False),
+        ('a key starting with _', flow(_a='number'), False),
+        ('a key constructor', flow(constructor='number'), False),
+        ('an other leaf', flow(session='other'), False),
     ]
     bad = 0
     for name, shape, want in cases:
-        got = flow_ok(shape, DATA_FLOW)
+        got = flow_ok(shape)
         bad += got != want
         print(f"  {'ok' if got == want else '!!'}  {name}: {'match' if got else 'fails'}")
     sys.exit(1 if bad else 0)

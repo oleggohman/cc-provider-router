@@ -388,7 +388,7 @@ AND the request has no x-claude-code-agent-id header
 AND e.init.body is a string that parses to a JSON object (not an array)
 AND typeof body.model === "string", not empty, not SHADOW_MODEL, classifyModel(body.model).kind === "unprefixed"
 AND every top-level key of body is one of: data_flow, max_tokens, messages, metadata, model, stop_sequences, system, thinking
-AND body.data_flow, when present, has the shape below ("Classifier `data_flow`")
+AND body.data_flow, when present, passes the bounded check below ("Classifier `data_flow`")
 ```
 
 No loop condition (row 4). A match passes when `autoModeClassifier` is on,
@@ -447,18 +447,39 @@ recorded):
 Every string seen is at most 36 characters. `edges` grows with the
 session's tool calls, so the list limits carry wide headroom.
 
-Rule (`DATA_FLOW` in `hooks/shadow.ts`, `DATA_FLOW` in
-`check-predicate.py`): `data_flow` is optional (older bodies without it
-still match); when present it must be an object with exactly the fields
-above (the optional ones `incomplete_reasons`, `tool_name`, `plugin`,
-`event_id`, `tool_use_id` may be absent, no other field anywhere), each of
-its type; `edges`, `derived_from` and `previous_message_ids` at most 1024
-items, `incomplete_reasons` at most 64 numbers; every string at most 256
-characters, not containing `provider-router-shadow` and not naming a
-router-prefixed id (`<prefix>:` at the start or after a non-id character).
-`null`, a string, an array, an unknown field at any level, a list over its
-limit or a string over 256 characters fails the predicate; the request is
-then judged by rules 4 and 5 as before.
+The first rule (v0.3.0) accepted exactly the fields above. It was replaced
+(next paragraphs) because real sessions send more.
+
+Live evidence (Claude Code 2.1.332, 2026-11-28, an interactive session with
+many plugins and MCP servers): auto mode failed with "auto mode's check had
+no usable answer". The observer recorded the refused classifier request
+(seq 3, `claude-sonnet-5`, the classifier beta, agent `main`) and
+`check-predicate.py --observer` gave `data_flow` as its only failing
+condition. Its `edges` (24) held what the mock runs never showed: MCP server
+nodes `{ type, server: { type, id, directory_id }, tool_name }` with no node
+`id`, a node with `id: null`, `plugin: { type, id }`, a node with
+`web: [[number]]`, triggers with `tool_use_id`; `incomplete_reasons` held 3
+numbers. The shape grows with the session's plugins, MCP servers and tools,
+so an exact field set keeps breaking auto mode. That record, rebuilt with
+synthetic values, is `tests/fixtures/classifier-data-flow.ts`.
+
+Rule (`flowMatches` in `hooks/shadow.ts`, `flow_ok` in
+`check-predicate.py`), a bounded generic check, not a shape: `data_flow` is
+optional (older bodies without it still match); when present it must be a
+plain object (not an array, not `null`); at most 8 containers deep, the
+`data_flow` object being level 1; every array at most 1024 items; every
+object at most 64 keys, each matching `/^[a-z][a-z0-9_]{0,63}$/` and none of
+`__proto__`, `constructor`, `prototype`; at most 50000 values in all
+(objects, arrays and leaves); every leaf a string of at most 256
+characters, a finite number, a boolean or `null`; no key or string
+containing `provider-router-shadow` or naming a router-prefixed id
+(`<prefix>:` at the start or after a non-id character, as before). Anything
+else fails the predicate; the request is then judged by rules 4 and 5 as
+before. The bounds keep what a passing request can carry small and inert:
+no shadow or routed id, no long text, no deep or huge structure. On the
+observer's record the check sees the same bounds, except that a non-finite
+number is recorded as `number` (the observer's `deep`, `other` and `?<n>`
+keys fail).
 
 ### Curl transport probe (plan Task 7, Claude Code 2.1.325, 2026-11-15)
 

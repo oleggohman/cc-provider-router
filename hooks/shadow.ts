@@ -296,41 +296,40 @@ const CLASSIFIER_KEYS = new Set(['data_flow', 'max_tokens', 'messages', 'metadat
 
 // The classifier's optional `data_flow` key (Claude Code 2.1.332;
 // docs/design-notes.md, "Classifier `data_flow`"; check-predicate.py has the
-// same rule). When present it must have exactly the recorded shape: every
-// required field, no field not listed here, lists within their limits, and
-// every string at most FLOW_MAX_STRING long and naming neither the shadow
-// model nor a router-prefixed id. Anything else fails the predicate.
-type FlowSpec = 'string' | 'boolean' | 'number' | { list: FlowSpec; max: number } | { req: Record<string, FlowSpec>; opt?: Record<string, FlowSpec> }
+// same rule). Its shape varies with the session (MCP server nodes, null ids),
+// so it is bounded, not matched: when present it must be a plain object, at
+// most FLOW_MAX_DEPTH containers deep (the root is level 1), every array at
+// most FLOW_MAX_ITEMS items, every object at most FLOW_MAX_KEYS keys matching
+// FLOW_KEY (and not a prototype name), at most FLOW_MAX_NODES values in all,
+// every leaf a string of at most FLOW_MAX_STRING characters, a finite
+// number, a boolean or null, and no key or string naming the shadow model or
+// a router-prefixed id. Anything else fails the predicate.
+const FLOW_MAX_DEPTH = 8
 const FLOW_MAX_ITEMS = 1024
-const FLOW_MAX_REASONS = 64
+const FLOW_MAX_KEYS = 64
+const FLOW_MAX_NODES = 50000
 const FLOW_MAX_STRING = 256
-const FLOW_NODE: FlowSpec = { req: { id: 'string', type: 'string' }, opt: { plugin: { req: { type: 'string' } }, tool_name: 'string' } }
-const DATA_FLOW: FlowSpec = {
-  req: {
-    complete: 'boolean',
-    derived_from: { list: { req: { id: 'string', type: 'string', via: 'string' } }, max: FLOW_MAX_ITEMS },
-    edges: {
-      list: { req: { action: 'string', destination: FLOW_NODE, source: FLOW_NODE, trigger: { req: { type: 'string' }, opt: { event_id: 'string', tool_use_id: 'string' } } } },
-      max: FLOW_MAX_ITEMS,
-    },
-    previous_message_ids: { list: 'string', max: FLOW_MAX_ITEMS },
-    session: { req: { id: 'string', type: 'string' } },
-  },
-  opt: { incomplete_reasons: { list: 'number', max: FLOW_MAX_REASONS } },
+const FLOW_KEY = /^[a-z][a-z0-9_]{0,63}$/
+const FLOW_BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+const flowText = (v: string) => !v.includes(SHADOW_MODEL) && !ID_IN_URL.test(v)
+
+// `left`: the node budget still free, shared by the whole walk.
+function flowBounded(v: unknown, depth: number, left: { n: number }): boolean {
+  if (--left.n < 0) return false
+  if (v === null || typeof v === 'boolean') return true
+  if (typeof v === 'number') return Number.isFinite(v)
+  if (typeof v === 'string') return v.length <= FLOW_MAX_STRING && flowText(v)
+  if (typeof v !== 'object' || depth > FLOW_MAX_DEPTH) return false
+  if (Array.isArray(v)) return v.length <= FLOW_MAX_ITEMS && v.every(x => flowBounded(x, depth + 1, left))
+  if (Object.getPrototypeOf(v) !== Object.prototype) return false
+  const ks = Object.keys(v)
+  if (ks.length > FLOW_MAX_KEYS) return false
+  return ks.every(k => FLOW_KEY.test(k) && !FLOW_BAD_KEYS.has(k) && flowText(k) && flowBounded((v as Record<string, unknown>)[k], depth + 1, left))
 }
 
-function flowMatches(v: unknown, spec: FlowSpec): boolean {
-  if (spec === 'string') return typeof v === 'string' && v.length <= FLOW_MAX_STRING && !v.includes(SHADOW_MODEL) && !ID_IN_URL.test(v)
-  if (spec === 'boolean') return typeof v === 'boolean'
-  if (spec === 'number') return typeof v === 'number' && Number.isFinite(v)
-  if ('list' in spec) return Array.isArray(v) && v.length <= spec.max && v.every(x => flowMatches(x, spec.list))
-  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false
-  const o = v as Record<string, unknown>
-  const opt = spec.opt ?? {}
-  return (
-    Object.keys(spec.req).every(k => Object.hasOwn(o, k) && flowMatches(o[k], spec.req[k]!)) &&
-    Object.keys(o).every(k => Object.hasOwn(spec.req, k) || (Object.hasOwn(opt, k) && flowMatches(o[k], opt[k]!)))
-  )
+function flowMatches(v: unknown): boolean {
+  return v !== null && typeof v === 'object' && !Array.isArray(v) && flowBounded(v, 1, { n: FLOW_MAX_NODES })
 }
 
 // The auto-mode classifier predicate (docs/design-notes.md, "Answer in
@@ -361,7 +360,7 @@ export function isClassifierRequest(e: FetchEvent, next: Origin): boolean {
   if (typeof model !== 'string' || model === '' || model === SHADOW_MODEL) return false
   if (classifyModel(model).kind !== 'unprefixed' || ROUTER_ID.test(model)) return false
   if (!Object.keys(body).every(k => CLASSIFIER_KEYS.has(k))) return false
-  return !Object.hasOwn(body, 'data_flow') || flowMatches((body as { data_flow?: unknown }).data_flow, DATA_FLOW)
+  return !Object.hasOwn(body, 'data_flow') || flowMatches((body as { data_flow?: unknown }).data_flow)
 }
 
 // `e.messageCount` counts the loop's stored rows (reminders, attachments,

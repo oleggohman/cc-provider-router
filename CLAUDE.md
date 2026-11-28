@@ -79,9 +79,12 @@ are in `README.md`; the engine behaviour the design depends on is in
   engine origin, exactly the first-party Messages URL, the
   `auto-mode-classifier-<date>` beta token, no agent header, an allowlisted
   body with an unprefixed model; the body's optional `data_flow` (Claude Code
-  2.1.332) only in its recorded shape (`DATA_FLOW` in `shadow.ts` and
-  `scripts/probes/check-predicate.py`, kept in step; exact fields, list and
-  string limits, no shadow or router-prefixed id; shape in design-notes). Its residual, stated in the README: the
+  2.1.332) only within the bounded generic check (`flowMatches` in
+  `shadow.ts`, `flow_ok` in `scripts/probes/check-predicate.py`, kept in
+  step; a plain object, depth 8, 1024 items, 64 keys of `[a-z][a-z0-9_]*`,
+  50000 nodes, leaves strings of at most 256 characters, finite numbers,
+  booleans or null, no shadow or router-prefixed id; not an exact shape,
+  since real sessions vary it; bounds in design-notes). Its residual, stated in the README: the
   marker is a header a hook above the router could write, and `next.origin`
   proves who raised the request, not that it is unmodified; the
   `autoModeClassifier: false` opt-out (session-wide flags plus the reload
