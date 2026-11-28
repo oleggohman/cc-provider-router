@@ -19,6 +19,13 @@ With these fields the classifier predicate can be
 evaluated from the record: `scripts/probes/check-predicate.py --observer`
 checks the schema and classifies each line.
 
+Its manifest is tracked as `manifest.json`, not `.claude-plugin/plugin.json`:
+a nested plugin manifest in the published tree makes Claude Code reject the
+marketplace sync. `scripts/observer-plugin.sh` copies it to
+`.claude-plugin/plugin.json` (git-ignored) and prints this directory; the
+scripts call it before `--plugin-dir`, and so must anything else that loads
+the observer.
+
 The file is the plugin option `logFile`, else env `FETCH_OBSERVER_LOG`:
 
 ```json

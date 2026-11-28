@@ -33,9 +33,10 @@ cat > "$RUN/settings.json" <<JSON
   "fetch-observer@inline":{"options":{"logFile":"$RUN/observer.jsonl"}}}}
 JSON
 
+OBSERVER_DIR="$("$ROOT/scripts/observer-plugin.sh")"
 case "${OBSERVER:-after}" in
-  after) DIRS=(--plugin-dir "$PLUGIN" --plugin-dir "$ROOT/tests/observer-plugin") ;;
-  before) DIRS=(--plugin-dir "$ROOT/tests/observer-plugin" --plugin-dir "$PLUGIN") ;;
+  after) DIRS=(--plugin-dir "$PLUGIN" --plugin-dir "$OBSERVER_DIR") ;;
+  before) DIRS=(--plugin-dir "$OBSERVER_DIR" --plugin-dir "$PLUGIN") ;;
   none) DIRS=(--plugin-dir "$PLUGIN") ;;
   *) echo "OBSERVER must be after, before or none" >&2; exit 2 ;;
 esac

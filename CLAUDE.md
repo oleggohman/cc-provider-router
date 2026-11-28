@@ -36,7 +36,9 @@ are in `README.md`; the engine behaviour the design depends on is in
   `hooks/chunks.ts`, `hooks/errors.ts`,
   `hooks/context.ts`, `hooks/providers-command.ts`.
 - `tests/harness.ts`, `tests/fixtures/`: shared test stand-ins and transcripts.
-  `tests/observer-plugin/`: a fetch observer loaded beneath the router.
+  `tests/observer-plugin/`: a fetch observer loaded beneath the router; its
+  manifest is `manifest.json` (no nested `plugin.json` is tracked, the
+  marketplace rejects one), copied into place by `scripts/observer-plugin.sh`.
 - `scripts/smoke.sh`: live smoke tests. `scripts/automode-check.sh`: local
   auto-mode check (mock provider). `scripts/probes/`: engine-fact probes.
   `examples/agents/`: routed subagents.

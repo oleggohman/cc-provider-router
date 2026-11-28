@@ -41,6 +41,7 @@ for c in claude jq python3 curl; do command -v "$c" >/dev/null || { echo "$c not
 if command -v timeout >/dev/null; then TIMEOUT_BIN=timeout
 elif command -v gtimeout >/dev/null; then TIMEOUT_BIN=gtimeout
 else echo "timeout not found (GNU coreutils; on macOS: brew install coreutils)"; exit 2; fi
+OBSERVER_DIR="$("$ROOT/scripts/observer-plugin.sh")" || { echo "cannot prepare the fetch observer"; exit 2; }
 
 SHADOW=provider-router-shadow
 CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
@@ -81,7 +82,7 @@ run_case() {
   jq -n --arg e "mock=http://$HOST/v1" --arg log "$dir/observer.jsonl" --argjson extra "{${options}}" \
     '{pluginConfigs: {"provider-router@inline": {options: ({customEndpoints: [$e]} + $extra)}, "fetch-observer@inline": {options: {logFile: $log}}}}' >"$dir/settings.json"
   local before; before="$(wc -l <"$MOCK_LOG")"
-  (cd "$dir/cwd" && "$TIMEOUT_BIN" "$LIMIT" claude -p --plugin-dir "$ROOT" --plugin-dir "$ROOT/tests/observer-plugin" \
+  (cd "$dir/cwd" && "$TIMEOUT_BIN" "$LIMIT" claude -p --plugin-dir "$ROOT" --plugin-dir "$OBSERVER_DIR" \
     --settings "$dir/settings.json" --setting-sources project,local --permission-mode auto --model "$model" --strict-mcp-config \
     --output-format stream-json --verbose --debug-file "$dir/debug.log" "$@" "$prompt" >"$dir/out.jsonl" 2>"$dir/err.txt")
   echo $? >"$dir/exit"
