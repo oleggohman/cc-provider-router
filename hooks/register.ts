@@ -9,7 +9,6 @@ import { DEFAULT_TIMEOUT_MS, type Fetch, type FetchSide, type Sleep } from './ca
 import type { Reply } from './chunks.ts'
 import {
   CONFIG_FILE_TIMEOUT_MS,
-  autoModeClassifierOf,
   buildConfig,
   classifierOn,
   loadEnv,
@@ -217,10 +216,10 @@ export const register: Register = (on, options) => {
   const state: LoopState = { usage: new Map(), threads: new Map() }
   // The loop store's write chains and last writes, per module load.
   const loops: LoopStore = newLoopStore()
-  // The merged classifier switch as last checked: from the options alone until
-  // the config file was first checked, so the fetch hook's `.catch` has a
-  // value at once; updated after every check (freshConfig, classifierAllowed).
-  const shadowOptions: ShadowOptions = { autoModeClassifier: autoModeClassifierOf(options) }
+  // The merged classifier switch as last checked, read by the fetch hook's
+  // `.catch`: off until the config file was first checked (an unchecked file
+  // is off); updated after every check (freshConfig, classifierAllowed).
+  const shadowOptions: ShadowOptions = { autoModeClassifier: classifierOn(options, fileOf(cache)) }
 
   // Shadow capture: answers the engine's shadow requests locally and refuses
   // every request that could be one, or that names a router-prefixed model;

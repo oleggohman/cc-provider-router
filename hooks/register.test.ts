@@ -409,6 +409,37 @@ describe('the config file, through the registered hooks', () => {
     expect(f.calls.fetch).toBe(0)
   })
 
+  test('options on, file false and never checked: the .catch refuses an engine request after a reload, zero network calls', async () => {
+    for (const routed of [false, true]) {
+      resetShadow()
+      if (routed) noteStep(true)
+      const hooks = registeredAll()
+      const f = file$({ text: JSON.stringify({ autoModeClassifier: false }), mtimeMs: 1 })
+      const net = network()
+      expect(status(await hooks('http.fetch').failed(undefined, classifierEv(), net.next))).toBe(400)
+      expect(net.calls.length).toBe(0)
+      expect(f.calls.stat).toBe(0)
+      expect(f.calls.fetch).toBe(0)
+    }
+    resetShadow()
+  })
+
+  test('no file: the first classifier request after a reload gets a fresh check and passes; the .catch then passes too', async () => {
+    for (const routed of [false, true]) {
+      resetShadow()
+      if (routed) noteStep(true)
+      const hooks = registeredAll()
+      const f = file$()
+      const net = network()
+      const fetchHook = hooks('http.fetch')
+      expect(passed(await fetchHook.hook(f.$, classifierEv(), net.next))).toBe(true)
+      expect(f.calls.stat).toBe(1)
+      expect(passed(await fetchHook.failed(undefined, classifierEv(), net.next))).toBe(true)
+      expect(net.calls.length).toBe(2)
+    }
+    resetShadow()
+  })
+
   test('file changed to false mid-session: the next classifier request is refused with no routed step between; back to true grants the next', async () => {
     resetShadow()
     noteStep(true)
