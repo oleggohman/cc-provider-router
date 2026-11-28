@@ -148,7 +148,7 @@ export function newConfigFile(): ConfigFile {
 }
 
 // The file's fields and warnings; an error for invalid JSON or a non-object
-// (never quoting the text: it may hold a key).
+// (never quoting the text: it may hold a key; field names only via fieldName).
 export function parseConfigFile(text: string): { ok: true; values: FileValues } | { ok: false; error: string } {
   let j: unknown
   try {
@@ -159,11 +159,15 @@ export function parseConfigFile(text: string): { ok: true; values: FileValues } 
   if (j === null || typeof j !== 'object' || Array.isArray(j)) return { ok: false, error: 'expected a JSON object' }
   const fields: FileValues['fields'] = {}
   const warnings: string[] = []
+  let ignored = 0
+  const ignore = (text: string) => {
+    if (++ignored <= MAX_FIELD_WARNINGS) warnings.push(text)
+  }
   for (const [k, v] of Object.entries(j as Record<string, unknown>)) {
     if (KEY_FIELDS.has(k) || /api_?key$/i.test(k)) {
-      warnings.push(`${FILE_LABEL}: ${k} ignored: keys are read from env or /config, never from this file`)
+      ignore(`${FILE_LABEL}: ${fieldName(k)} ignored: keys are read from env or /config, never from this file`)
     } else if (!FILE_FIELDS.has(k)) {
-      warnings.push(`${FILE_LABEL}: unknown field ${k} ignored`)
+      ignore(`${FILE_LABEL}: unknown field ${fieldName(k)} ignored`)
     } else if (k === 'autoModeClassifier') {
       fields.autoModeClassifier = v
       if (!knownSwitch(v)) warnings.push(`${FILE_LABEL}: autoModeClassifier: expected true or false; the classifier is off`)
@@ -173,7 +177,17 @@ export function parseConfigFile(text: string): { ok: true; values: FileValues } 
       fields[k as 'customEndpoints' | 'contextWindows'] = v
     }
   }
+  if (ignored > MAX_FIELD_WARNINGS) warnings.push(`${FILE_LABEL}: ${ignored - MAX_FIELD_WARNINGS} more fields ignored`)
   return { ok: true, values: { fields, warnings } }
+}
+
+// At most this many ignored-field warnings per file; the rest are counted.
+const MAX_FIELD_WARNINGS = 10
+
+// A field name as shown: a known field, or a plain name (letters and `_`,
+// no digits, short), else "a field": a name is file text and may be a key.
+function fieldName(k: string): string {
+  return FILE_FIELDS.has(k) || KEY_FIELDS.has(k) || /^[A-Za-z][A-Za-z_]{0,39}$/.test(k) ? k : 'a field'
 }
 
 // The file's path: `CLAUDE_CONFIG_DIR` as given, else `HOME/.claude`;

@@ -292,6 +292,18 @@ describe('config file: merge with the options', () => {
     expect(cfg.custom.size).toBe(0)
   })
 
+  test('a field name that is not a plain name is never echoed; field warnings are capped', async () => {
+    const names = ['sk-live-FILEKEYvalue0004', 'ZAI_API_KEY=FILEKEYvalue0005', 'FILEKEYvalue0006', `x${'a'.repeat(60)}`, 'FILEKEYvalue0007_apiKey']
+    const { cfg } = await fileConfig(json(Object.fromEntries(names.map(n => [n, true]))), EMPTY)
+    expect(cfg.warnings.length).toBe(names.length)
+    expect(cfg.warnings.every(w => w.includes('a field') && w.includes('ignored'))).toBe(true)
+    expect(JSON.stringify(cfg.warnings).includes('FILEKEYvalue')).toBe(false)
+    expect(JSON.stringify(cfg.warnings).includes('a'.repeat(60))).toBe(false)
+    const many = await fileConfig(json(Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`junk${String.fromCharCode(97 + (i % 26))}${i}`, 1]))), EMPTY)
+    expect(many.cfg.warnings.length).toBe(11)
+    expect(many.cfg.warnings[10]).toContain('990 more fields ignored')
+  })
+
   test('a list field that is not a list is a warning, and ignored', async () => {
     const { cfg } = await fileConfig(json({ customEndpoints: 'gw=http://gw/v1' }), EMPTY)
     expect(cfg.custom.size).toBe(0)

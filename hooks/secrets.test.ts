@@ -83,6 +83,8 @@ describe('no key value in any output', () => {
     const texts = [
       JSON.stringify({ openaiApiKey: KEYS.openai, zaiApiKey: KEYS.zai, [`${KEYS.gw}`]: 1, customEndpoints: [`gw=https://u:${KEYS.gw}@gw.example/v1`, `bad=${KEYS.anthropic}`], contextWindows: [`m=${KEYS.xai}`], autoModeClassifier: KEYS.openai }),
       `{"openaiApiKey": "${KEYS.openai}", broken`,
+      // Key-shaped field names: never echoed, configured or not.
+      JSON.stringify({ [`sk-live-${KEYS.openai}`]: true, [`ZAI_API_KEY=${KEYS.zai}`]: 1, [KEYS.anthropic]: 1, [`${KEYS.xai}_apiKey`]: 1, UNSETkeyvalue77: 1 }),
     ]
     for (const text of texts) {
       const $ = {
@@ -93,7 +95,9 @@ describe('no key value in any output', () => {
       await reloadFileIfChanged($, file)
       const c = await loadConfig($, OPTIONS, file)
       expect(c.file?.path).toBe(path)
-      assertClean('config file', [c.warnings, c.file, await providersCommand('', c, echoingProvider(200).fetch, shadowStats(), sleeper().sleep)])
+      const shown = [c.warnings, c.file, await providersCommand('', c, echoingProvider(200).fetch, shadowStats(), sleeper().sleep)]
+      assertClean('config file', shown)
+      expect(JSON.stringify(shown).includes('UNSETkeyvalue77')).toBe(false)
     }
     const failing = {
       env: { get: async (n: string) => (n === 'HOME' ? '/home/t' : ENV[n]) },
