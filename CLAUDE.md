@@ -22,6 +22,10 @@ are in `README.md`; the engine behaviour the design depends on is in
 - `hooks/shadow.ts`: the per-loop job registry, the refusal rules and the
   classifier exception. `hooks/thread.ts`:
   per-loop conversation state for message-thread continues, body normalization.
+  `hooks/loop-store.ts`: each loop's system prompt and tools mirrored in
+  `$.state`, read back after a hot reload. `hooks/state-contract.d.ts`: the
+  `$.state` contract (`provider-router.loops`, named under `"types"` in
+  `plugin.json`).
 - `hooks/request.ts`, `hooks/translate.ts`, `hooks/providers/{anthropic,openai}.ts`:
   request building and the two adapters. `hooks/limits.ts`: per-model
   context windows and max output tokens (one prefix-matched table).
@@ -72,7 +76,10 @@ are in `README.md`; the engine behaviour the design depends on is in
   predicate (`isClassifierRequest`, after the unconditional refusals):
   engine origin, exactly the first-party Messages URL, the
   `auto-mode-classifier-<date>` beta token, no agent header, an allowlisted
-  body with an unprefixed model. Its residual, stated in the README: the
+  body with an unprefixed model; the body's optional `data_flow` (Claude Code
+  2.1.332) only in its recorded shape (`DATA_FLOW` in `shadow.ts` and
+  `scripts/probes/check-predicate.py`, kept in step; exact fields, list and
+  string limits, no shadow or router-prefixed id; shape in design-notes). Its residual, stated in the README: the
   marker is a header a hook above the router could write, and `next.origin`
   proves who raised the request, not that it is unmodified; the
   `autoModeClassifier: false` opt-out (session-wide flags plus the reload
@@ -129,6 +136,21 @@ are in `README.md`; the engine behaviour the design depends on is in
   prompt and tools only when `$.agent.list()` shows it is a fork; every
   recorded step keeps its `previous_message_id` anchors. Breaking these
   misaligns every later continue; any change needs `thread.test.ts` coverage.
+- **The loop store never fails a step** (`hooks/loop-store.ts`, header):
+  memory stays the primary copy; `$.state` holds per loop key
+  `{ v: 1, system, tools }` or the tombstone `{ v: 1, cleared: true }`
+  (written on a switch to an unprefixed model, detached so `next(e)` is
+  untouched, at most once per key per load). A read is used only for a v1
+  value with `system` a string or text blocks and `tools` an array of
+  objects; anything else is absent (then the clear error). Writes are
+  serialized per key (one chain per key, no `ifVersion`), each raced
+  against 2 s; a failed, timed-out or size-rejected write leaves
+  memory-only behaviour. The capture write in `answerShadow` is issued only
+  after the SSE answer is handed. Reads happen only when memory has no entry
+  for the loop: its own key, and for a fork (by `$.agent.list()` alone) its
+  parent's; a good read hydrates memory (`base` undefined, rebuilt from
+  history, anchors empty). Never store a key; any change needs
+  `loop-store.test.ts` and `thread.test.ts` coverage.
 - The hooks module checker allows `$` only as `$.noun.call(...)` or passed to
   a top-level function of this module (not a closure).
 - No secrets anywhere: not in code, tests, fixtures, logs, errors or commits.
@@ -142,8 +164,9 @@ are in `README.md`; the engine behaviour the design depends on is in
 
 ## Adding a provider
 
-- Anthropic-compatible: a row in `ANTHROPIC_ROWS` (`hooks/providers/anthropic.ts`).
-  OpenAI-compatible: a branch in `targetFor` (`hooks/providers/openai.ts`). An
+- Anthropic-compatible: a row in `ANTHROPIC_ROWS` (`hooks/providers/anthropic.ts`);
+  `effort: true` on the row only if the endpoint takes `output_config.effort`
+  (zai does, anthropic does not). OpenAI-compatible: a branch in `targetFor` (`hooks/providers/openai.ts`). An
   endpoint quirk goes in the `OpenAITarget` fields (`rejectsStop`,
   `effortScale`), passed through `ChatOptions` to `toChat`, as xAI does.
 - Its prefix in `SimpleProvider` and `SIMPLE` (`hooks/route.ts`; error text and

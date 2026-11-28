@@ -92,8 +92,10 @@ claude --plugin-dir ./cc-provider-router --model zai:glm-5.3
 
 ## Configuration
 
-You need a key for each provider you use. Everything else is optional;
-timeouts and output limits have fixed defaults (see [Limits](#limits)).
+You need a key for each provider you use: an env variable or the settings
+screen. Everything else is optional and goes best in the router's
+[config file](#config-file); timeouts and output limits have fixed defaults
+(see [Limits](#limits)).
 
 ### Settings screen
 
@@ -113,10 +115,13 @@ opens every option of the plugin (`/config` shows the same options):
 | Context windows (`contextWindows`) | `model=tokens` entries, see [Context windows](#context-windows) |
 | Auto mode classifier (`autoModeClassifier`) | on by default, see [Auto mode](#auto-mode) |
 
-Keys entered here are kept in Claude Code's secure storage. A change applies
-at once: it reloads the plugin. If a field is missing, the session still runs
-an older plugin version: run `/plugin update`, then reload plugins or restart
-Claude Code.
+Keys entered here are kept in Claude Code's secure storage. The last three
+fields can also live in the [config file](#config-file); a list set here
+(not empty) wins over the file's. A change applies at once: it reloads the
+plugin, and a routed conversation carries on (see
+[Conversation history](#limits)). If a field is missing, the session still
+runs an older plugin version: run `/plugin update`, then reload plugins or
+restart Claude Code.
 
 ### API keys
 
@@ -137,6 +142,39 @@ Claude Code.
 **Why not `ANTHROPIC_API_KEY`?** When it is set, Claude Code itself uses it
 for every request instead of your subscription. The router's own variable,
 `ROUTER_ANTHROPIC_API_KEY`, is used only for `anthropic:` models.
+
+### Config file
+
+The non-secret options go in a JSON file of the router's own,
+`~/.claude/provider-router.json` (or `$CLAUDE_CONFIG_DIR/provider-router.json`
+when `CLAUDE_CONFIG_DIR` is set):
+
+```json
+{
+  "customEndpoints": ["litellm=http://localhost:4000/v1", "zaioa=https://api.z.ai/api/paas/v4"],
+  "contextWindows": ["custom:litellm:my-model=128000"],
+  "autoModeClassifier": true
+}
+```
+
+Every field is optional; a missing file is fine. Keys never go here: a key
+field (`zaiApiKey` and the like) is ignored with a warning, and keys come
+only from env variables or the settings screen. Unknown fields are warnings.
+
+How the file and the settings screen (or a [settings file](#in-a-settings-file))
+combine:
+
+| Option | Used value |
+|---|---|
+| `customEndpoints`, `contextWindows` | the settings list when it is not empty, else the file's |
+| `autoModeClassifier` | on only when no source says otherwise: `false` (or an invalid value) in the settings or the file turns it off, and so does a file that cannot be read or is not valid JSON |
+
+The file is re-read when it changes, without a restart or reload: the router
+checks its modification time at each routed step, at `/providers` and before
+it lets an auto-mode classifier request through. A file that turns bad later
+keeps its last good values, with the classifier off until it is fixed.
+`/providers` shows the file's path and state on its `config file:` line
+(`loaded`, `missing` or `error: ...`).
 
 ### Custom endpoints
 
@@ -180,8 +218,12 @@ these families, matched by id prefix (dated and newer ids such as
 | `openai:gpt-4o*` | 128K |
 | `openai:o1*`, `o3*`, `o4-mini*` | 200K (`o1-mini`: 128K) |
 | `anthropic:claude-opus*`, `claude-sonnet*`, `claude-haiku*` | 200K |
-| `zai:glm*` | 200K (`glm-4.5*`: 128K) |
+| `zai:glm*` (`glm-5.3`, `glm-5.4`, ...) | 200K (`glm-4.5*`: 128K) |
 | `xai:grok-4*` | 500K (`grok-4.20*`, `grok-4.3*`: 1M) |
+
+Z.ai offers GLM-5.4 with a 1M window only when asked for through the `[1m]`
+suffix (`zai:glm-5.4[1m]`); the router still counts 200K for that id unless
+you add a `contextWindows` entry for it (`zai:glm-5.4[1m]=1000000`).
 | `xai:grok-build*` | 256K |
 
 The router compacts a routed main session after a turn that used 85% of the
@@ -205,8 +247,10 @@ Code accepts only 100000 to 1000000 there, so a subagent on a smaller model
 
 ### In a settings file
 
-Options can also go in a Claude Code settings file (`~/.claude/settings.json`,
-or `.claude/settings.json` in a project), under the plugin's id:
+The [config file](#config-file) is the simpler place. The same options can
+also go in a Claude Code settings file (`~/.claude/settings.json`, or
+`.claude/settings.json` in a project), under the plugin's id; there they act
+like the settings screen (a list set here wins over the config file's):
 
 ```json
 {
@@ -233,32 +277,35 @@ claude --plugin-dir ./cc-provider-router --settings router-settings.json
 ```
 
 Keep API keys in env variables or the settings screen, not in settings files.
+With `--plugin-dir` the config file works the same, with no `--settings`
+needed.
 
 ### Adding or removing a provider
 
 **Add:** set its key (env variable or settings field); a custom endpoint
-also needs its `customEndpoints` entry. Check `/providers`: the provider's
-line ends in `key: yes`, and `/providers models` lists its models.
+also needs its `customEndpoints` entry (in the config file, or the settings
+screen). Check `/providers`: the provider's line ends in `key: yes`, and
+`/providers models` lists its models.
 
 **Remove:** clear the settings field and unset the env variable (also in
 your shell profile). For a custom endpoint, remove its `customEndpoints`
-entry and its pair in `ROUTER_CUSTOM_API_KEYS`. `/providers` then shows
-`key: no`, and a step on that prefix answers a visible `[provider-router]`
-error (`no API key for ...` or `unknown custom endpoint "..."`). Nothing is
-sent anywhere.
+entry (from the config file and the settings screen) and its pair in
+`ROUTER_CUSTOM_API_KEYS`. `/providers` then shows `key: no`, and a step on
+that prefix answers a visible `[provider-router]` error
+(`no API key for ...` or `unknown custom endpoint "..."`). Nothing is sent
+anywhere.
 
-Settings changes apply at once, env changes at the next start. Unprefixed
-models are never affected.
+Config file and settings changes apply at once, env changes at the next
+start. Unprefixed models are never affected.
 
-A settings change mid-session reloads the plugin, which drops the router's
-copy of a routed conversation: run `/clear` or `/compact` before continuing
-a routed session, or restart Claude Code.
+A settings change mid-session reloads the plugin; a routed conversation
+carries on after it. A config file change does not reload anything.
 
 ### Invalid entries
 
 A malformed entry (a `customEndpoints` entry without `=`, a URL with
-credentials) is skipped and shown as a warning in `/providers`; the session
-keeps working.
+credentials), in the settings or the config file, is skipped and shown as a
+warning in `/providers`; the session keeps working.
 
 ## Using routed models
 
@@ -267,7 +314,7 @@ keeps working.
 ```
 anthropic:<model>         anthropic:claude-opus-4-6
 openai:<model>            openai:gpt-5
-zai:<model>               zai:glm-5.3
+zai:<model>               zai:glm-5.3, zai:glm-5.4
 xai:<model>               xai:grok-4.7
 custom:<name>:<model>     custom:litellm:my-model, custom:ollama:qwen3:32b
 anything else             your Claude subscription, untouched
@@ -369,6 +416,10 @@ Claude Code judges the tool calls with its classifier, and the router lets
 exactly those classifier requests through to Anthropic. No verdict is forged
 and no check is skipped; a call the classifier blocks does not run.
 
+This works on Claude Code 2.1.332: its classifier requests carry a new
+`data_flow` field, which the router accepts only in the shape Claude Code
+was seen to send (any other shape is refused, and auto mode fails closed).
+
 - **The classifier runs on your subscription.** Its requests go to the
   Anthropic API on your Claude sign-in, not to a provider key, and they carry
   the session's prompts and tool calls (routed ones included). From the first
@@ -379,7 +430,9 @@ and no check is skipped; a call the classifier blocks does not run.
   mode then fails closed: a call no rule settles is refused with a visible
   message that auto mode cannot determine the tool's safety. The opt-out
   covers the whole session; right after a plugin reload with it set, one
-  classifier request can be refused before the next step.
+  classifier request can be refused before the next step. Set in the
+  [config file](#config-file), it acts from the next classifier request,
+  with no reload; setting it back to `true` there lets them through again.
 - **Behind `ANTHROPIC_BASE_URL`** classifier requests carry no marker the
   router can recognize, so the exception never applies: a classifier request
   sent while a routed step is in flight is refused, and that call fails
@@ -394,7 +447,9 @@ and no check is skipped; a call the classifier blocks does not run.
 
 `/providers` shows, for each provider, whether a key is set, plus:
 
-- warnings for invalid settings entries;
+- warnings for invalid settings and config file entries;
+- the config file's path and state: `config file: <path> (loaded)`,
+  `(missing)`, `(not read yet)` or `(error: ...)`;
 - the transport in use (`transport: curl`, or `transport: fetch (30 s limit)`
   when `curl` cannot be started);
 - the `autoModeClassifier` setting and how many classifier requests were
@@ -424,10 +479,15 @@ and no check is skipped; a call the classifier blocks does not run.
 **Model features**
 
 - **No extended thinking** on any routed model; thinking blocks in a reply
-  are dropped. `effort` is ignored, except that it becomes `reasoning_effort`
-  for OpenAI reasoning models (`o*`, `gpt-5*` except `gpt-5-chat*`) and xAI
-  reasoning models (every `grok` id except `*non-reasoning*`). On xAI,
-  `xhigh` and `max` are sent as `xhigh`.
+  are dropped.
+- **Effort** (Claude Code's effort level, such as the `/model` picker's
+  effort control) reaches three providers; elsewhere it is not sent:
+  - `zai:` gets `output_config.effort` (`low`, `medium`, `high`, `xhigh`,
+    `max`). GLM-5.4 and GLM-5.3 support `low`, `high` and `max`; Z.ai maps
+    `medium` to `high` and `xhigh` to `max`. A numeric effort is not sent.
+  - `openai:` reasoning models (`o*`, `gpt-5*` except `gpt-5-chat*`) and
+    `xai:` reasoning models (every `grok` id except `*non-reasoning*`) get
+    `reasoning_effort`. On xAI, `xhigh` and `max` are sent as `xhigh`.
 - **Reasoning models drop sampling settings.** `temperature` and `top_p` are
   not sent to OpenAI and xAI reasoning models; xAI reasoning models also
   drop `stop` sequences, which xAI rejects.
@@ -451,7 +511,7 @@ and no check is skipped; a call the classifier blocks does not run.
   | `anthropic:claude-fable*` | 128000 |
   | `anthropic:claude-opus*` | 32000 |
   | `anthropic:claude-sonnet*`, `claude-haiku*` | 64000 |
-  | `zai:glm*` | 32768 |
+  | `zai:glm*` (`glm-5.3`, `glm-5.4`, ...) | 32768 |
   | `xai:grok-4*`, `xai:grok-build*` | 32768 (assumed: xAI publishes no maximum) |
   | everything else, every `custom:` model | 8192, not configurable |
 
@@ -464,9 +524,18 @@ and no check is skipped; a call the classifier blocks does not run.
   in memory. When it has none for a step (after Esc, a failed step, an
   engine fork such as compaction, a resumed subagent, or a switch from a
   subscription model), it rebuilds it from the session's own history.
-- A plugin reload (including a settings change) clears that memory. When the
-  history cannot be rebuilt, the next routed step says so: run `/clear` or
-  `/compact` and continue (a subagent: start a new one).
+- A plugin reload (including a `/plugin configure` or `/config` change)
+  clears that memory, but each routed conversation's system prompt and tools
+  are also kept in Claude Code's per-session plugin state, which survives the
+  reload; the next step rebuilds the conversation from the session's history
+  and carries on.
+- A resume or restart of Claude Code keeps no such state. A routed
+  conversation continued after one, or one whose history cannot be rebuilt,
+  answers that the router does not know it: run `/clear` or `/compact` and
+  continue (a subagent: start a new one).
+- That stored prompt and tool list can be read and rewritten by a plugin
+  loaded above the router, just as such a plugin can already rewrite each
+  step (`turn.step`). No key is ever stored there.
 - After `/rewind`, continuing from an earlier turn drops the turns after it.
 
 **Cost**
@@ -504,9 +573,11 @@ and no check is skipped; a call the classifier blocks does not run.
 | `error 429`, or `credit balance is too low` | rate limit, or no credit on the provider account |
 | `unknown custom endpoint "x"` | the name in `custom:<name>:` must match a `customEndpoints` entry |
 | `malformed model id "..."` | a prefix with nothing after it: use `<prefix>:<model>` or `custom:<name>:<model>` |
-| `the conversation so far is not known to the router` | the plugin reloaded mid-conversation: run `/clear` or `/compact` |
+| `the conversation so far is not known to the router` | Claude Code was resumed or restarted mid-conversation (a plugin reload alone no longer causes it), or the history cannot be rebuilt: run `/clear` or `/compact` |
+| `/providers` shows `config file: ... (error: ...)` | the config file is not valid JSON or cannot be read: fix it (no restart needed); until then the last good values apply and the classifier is off |
+| a config file option has no effect | a non-empty list in the settings screen or a settings file wins; clear it there, or check `/providers` for a warning |
 | `routing is off: this plugin saw no engine request ...` | an organization guard may hide requests from the plugin (see [Limits](#limits)); without a guard, run a step on an unprefixed model or restart |
-| `<model> is temporarily unavailable, so auto mode cannot determine the safety of <tool>` | classifier requests are refused: `autoModeClassifier` is `false`, or the session runs behind `ANTHROPIC_BASE_URL`; leave auto mode or turn the option on |
+| `<model> is temporarily unavailable, so auto mode cannot determine the safety of <tool>` | classifier requests are refused: `autoModeClassifier` is `false` (in the settings or the config file), the config file is bad, the session runs behind `ANTHROPIC_BASE_URL`, or the plugin is older than Claude Code 2.1.332's classifier format; leave auto mode, turn the option on, fix the file or update the plugin |
 | `The server-side auto mode classifier gave no verdict ...` | an old plugin version: update it |
 | context-length error in a subagent | task too large for the model: lower `autoCompactWindow` or split the task |
 | anything else | `/providers`, `/providers models`, `claude --debug` |
@@ -514,8 +585,8 @@ and no check is skipped; a call the classifier blocks does not run.
 ## Security
 
 - Keys come from env variables and the settings screen (Claude Code's secure
-  storage). The router writes them nowhere: not to disk, logs, state,
-  transcripts or replies.
+  storage), never from the config file. The router writes them nowhere: not
+  to disk, logs, state, transcripts or replies.
 - Provider error text is scrubbed of configured keys, and of anything shaped
   like a key, before it is shown.
 - A key is sent only to its own provider's base URL. Custom endpoint URLs are
@@ -596,6 +667,12 @@ auto mode with routed models (routed main session starting a subagent, a
 routed subagent's command, a blocked call, the `autoModeClassifier`
 opt-out); a 60 s reply through the `curl` transport; the 30 s fallback error
 without `curl`; default and accept-edits modes unchanged.
+
+Claude Code 2.1.332 (2026-11-28, local mock provider): a routed
+conversation answers after a plugin reload; in auto mode a subagent runs
+(its classifier request passed); `/providers` shows the `config file:` line
+and `shadowLeaks 0`; `scripts/automode-check.sh` (routed subagent's Bash
+call among its cases) passes 4 of 4. Effort on `zai:` is covered by unit tests only, not yet live.
 
 Not yet checked by hand: Esc during a routed step, automatic compaction of a
 routed main session, `/rewind` in a routed session, and rebuilding a routed

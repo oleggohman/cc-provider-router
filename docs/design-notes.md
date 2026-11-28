@@ -193,14 +193,55 @@ needs a beta header). `hooks/thread.ts` therefore:
   `parentId` (or main). A listed subagent, or any loop when the list cannot be
   read, gets none. Known gap: workflow agents are not listed either, so one
   continuing after a reload is taken for a fork of main;
-- answers a continue it cannot rebuild (after a `/config` change or plugin
-  reload empties memory, with no history, or no system prompt known) with a
-  clear error asking for `/clear` or `/compact`.
+- answers a continue it cannot rebuild (after a resume or restart, with no
+  history, or no system prompt known, including a reload whose loop store
+  read found nothing; see "Reload recovery" below) with a clear error asking
+  for `/clear` or `/compact`.
 
 Rejected alternative: answering the shadow create with a
 `thread_unsupported_request` 400 to make the engine resend statelessly. Hook
 answered errors are classified as `hook_denied` and not retried (verified
 live).
+
+## Reload recovery (Claude Code 2.1.332, 2026-11-27)
+
+Bug: after any `/plugin configure` save (a hot reload of the module) the next
+routed step answered `the conversation so far is not known to the router`.
+Root cause: the reload empties memory (`threads`); a `thread: continue`
+request carries a system prompt reduced to the billing header and no tools,
+so no system prompt was known, the conversation was never rebuilt from
+history and `resolveThread` returned the clear error. The history rebuild
+itself was never the problem: only the system prompt and effective tools
+are missing from a continue, and the session history holds neither.
+
+Fix (`hooks/loop-store.ts`, contract `hooks/state-contract.d.ts`): each
+loop's `{ system, tools }` is mirrored in `$.state` under
+`{ plugin: "provider-router", key: "loops", id: <loop key> }`, which the
+host keeps per session across a hot reload (not across a resume or
+restart). Memory stays the primary copy:
+
+- values `{ v: 1, system, tools }`, or the tombstone `{ v: 1, cleared: true }`
+  on a switch to an unprefixed model; a read back is used only for a v1 value
+  with `system` a string or text blocks and `tools` an array of objects;
+- writes at the capture (after the SSE answer is handed, so the shadow
+  request waits for nothing) and in `recordStep` when the prompt or tools
+  changed; serialized per key, each raced against 2 s; a failure leaves
+  memory-only behaviour;
+- reads in `recoveryFor` when memory has no entry for the loop: its own key,
+  and for a fork (by `$.agent.list()`) the parent's; a good read hydrates
+  memory, and the conversation is rebuilt from
+  `$.session.messages({ as: 'api' })` as after any rebuild (anchors start
+  empty).
+
+Why `$.state`: per session (no cross-session leak, no disk copy of the
+system prompt) and it survives exactly a hot reload. Rejected: rebuilding
+the prompt and tools from `$.prompt.compose()` / `$.tool.list()`, which
+cannot reproduce the effective tools after `tool_addition` /
+`tool_removal` nor a subagent's own prompt. Residual (README): `state.get` /
+`state.set` are hookable, so a plugin loaded above can rewrite the stored
+values, as it can already rewrite `turn.step`. Verified live on 2.1.332 with
+a mock provider: after a plugin-dir hot reload the next prompt answers
+(the `main` build answers the clear error).
 
 ## Other engine facts
 
@@ -214,7 +255,7 @@ live).
 | `next.signal` | exists on `turn.step`'s `next`, aborts on Esc | Esc ends the step; on the curl transport it kills the child (the provider sees the connection drop), and a request already sent may still be billed |
 | `userConfig` `sensitive: true` string | validates; `""` when unset | keys in `/config` live in secure storage |
 | `userConfig` string list | `"type": "string[]"` fails validate; `"type": "string", "multiple": true` works and arrives as `[]` | `customEndpoints`, `contextWindows` |
-| `$.config` live values | no plugin rows in `-p`; a `/config` change reloads the module with new `options` | config read from `options` + env only |
+| `$.config` live values | no plugin rows in `-p`; a `/config` change reloads the module with new `options` | config read from `options` + env, plus the plugin's own `provider-router.json`, re-checked by mtime without a reload |
 | plugin options with `--plugin-dir` | come from settings `pluginConfigs["provider-router@inline"].options` | `scripts/smoke.sh` passes them via `--settings` |
 | routed `stop.usage` | does not feed `$.session.usage()` (headless) | the mod tracks input tokens per loop itself |
 | `$.session.compact` | rejects while a turn runs; throws in `-p` ("no session is bound") | scheduled with `$.clock.after` after `turn.complete`, wrapped in try/catch |

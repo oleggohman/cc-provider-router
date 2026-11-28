@@ -285,10 +285,10 @@ found two bugs, and the user asked for three changes:
 
 ### Task 8: [Final] Update documentation
 
-- [ ] README: config file (primary place for options), GLM-5.4, effort on `zai:`, reload behaviour and its residuals, picker rows
-- [ ] CLAUDE.md: loop store, classifier `data_flow`
-- [ ] design-notes: `data_flow` shape, reload recovery
-- [ ] move this plan to `docs/plans/completed/`
+- [x] README: config file (primary place for options), GLM-5.4, effort on `zai:`, reload behaviour and its residuals, picker rows
+- [x] CLAUDE.md: loop store, classifier `data_flow`
+- [x] design-notes: `data_flow` shape, reload recovery
+- [x] move this plan to `docs/plans/completed/` (left to the orchestrator)
 
 ## Post-Completion
 
