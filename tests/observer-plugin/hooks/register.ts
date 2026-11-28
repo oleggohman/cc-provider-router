@@ -23,13 +23,14 @@ const CLASSIFIER_BETA = /^auto-mode-classifier-\d{4}-\d{2}-\d{2}$/
 const SHADOW_MODEL = 'provider-router-shadow'
 // A router-prefixed id inside a string (as hooks/shadow.ts checks it).
 const PREFIXED = /(?:^|[^A-Za-z0-9_.-])(?:anthropic|openai|zai|xai|custom):/
-const FIELD_NAME = /^[a-z_]{1,64}$/
+const FIELD_NAME = /^[a-z][a-z0-9_]{0,63}$/
 
 // The shape of a JSON value, with no value in it: `null`, `boolean`,
 // `number`, `string:<length>` (`string:<length>:names-id` when the string
 // names the shadow model or a router-prefixed id), `{ array: [shapes] }`,
-// `{ object: { field: shape } }`. A field name other than lower-case
-// letters and `_` is written as `?<n>`; past depth 8 a value is `deep`.
+// `{ object: { field: shape } }`. A field name not matching FIELD_NAME
+// (hooks/shadow.ts FLOW_KEY: no `:` or `-`, so no prefixed id or shadow
+// model fits in it) is written as `?<n>`; past depth 8 a value is `deep`.
 function shapeOf(v: unknown, depth = 0): unknown {
   if (depth > 8) return 'deep'
   if (v === null) return 'null'

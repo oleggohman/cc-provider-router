@@ -51,6 +51,9 @@ FLOW_MAX_DEPTH, FLOW_MAX_ITEMS, FLOW_MAX_KEYS, FLOW_MAX_NODES, FLOW_MAX_STRING =
 FLOW_KEY = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
 FLOW_BAD_KEYS = {'__proto__', 'constructor', 'prototype'}
 STRING_SHAPE = re.compile(r'^string:(\d+)$')
+# A router-prefixed id inside a key, as hooks/shadow.ts checks it (ID_IN_URL:
+# the colon is required, so a bare `openai` key is not one).
+ID_IN_TEXT = re.compile(r'(?:^|[^A-Za-z0-9_.-])(?:anthropic|openai|zai|xai|custom):')
 
 
 def flow_bounded(shape, depth, left):
@@ -70,7 +73,7 @@ def flow_bounded(shape, depth, left):
     if set(shape) == {'object'} and isinstance(shape['object'], dict):
         fields = shape['object']
         return len(fields) <= FLOW_MAX_KEYS and all(
-            isinstance(k, str) and FLOW_KEY.match(k) and k not in FLOW_BAD_KEYS and SHADOW not in k and not PREFIX.match(k)
+            isinstance(k, str) and FLOW_KEY.match(k) and k not in FLOW_BAD_KEYS and SHADOW not in k and not ID_IN_TEXT.search(k)
             and flow_bounded(x, depth + 1, left) for k, x in fields.items())
     return False
 
@@ -178,6 +181,8 @@ def selftest():
         ('an empty object', {'object': {}}, True),
         ('edges at the limit', flow(edges={'array': [edge] * FLOW_MAX_ITEMS}), True),
         ('64 keys', keys(64), True),
+        ('a key with a digit (k1)', flow(k1='number'), True),
+        ('a bare provider name as a key (openai)', flow(openai='number'), True),
         ('8 levels', nest(8), True),
         ('50000 nodes', counted(78, 640), True),
         ('a string at the limit', flow(session={'object': {'id': 'string:256', 'type': s}}), True),
@@ -208,7 +213,7 @@ def selftest():
 OBSERVER_KEYS = {'t', 'seq', 'url', 'method', 'model', 'bodyKeys', 'bodyType', 'origin', 'headers', 'agent', 'classifierBeta', 'dataFlow'}
 OBSERVER_REQUIRED = OBSERVER_KEYS - {'model', 'bodyKeys', 'dataFlow'}
 SHAPE_LEAF = re.compile(r'^(null|boolean|number|deep|other|string:\d+(:names-id)?)$')
-SHAPE_FIELD = re.compile(r'^([a-z_]{1,64}|\?\d+)$')
+SHAPE_FIELD = re.compile(r'^([a-z0-9_]{1,64}|\?\d+)$')
 
 
 def values_free(shape):
