@@ -278,10 +278,10 @@ found two bugs, and the user asked for three changes:
 
 ### Task 7: Verify acceptance criteria
 
-- [ ] `claude plugin test .` and `scripts/curl-integration.mts` (outside the sandbox) pass
-- [ ] tsc exit 0; `claude plugin validate .` passes
-- [ ] `scripts/automode-check.sh` 4/4
-- [ ] live in `test` with the worktree build: options change then a prompt answers; a subagent call in auto mode runs; `/providers` shows the config-file line; effort reaches Z.ai (debug log or probe); `shadowLeaks` 0
+- [x] `claude plugin test .` and `scripts/curl-integration.mts` (outside the sandbox) pass (645 pass, 0 fail; curl-integration: all passed)
+- [x] tsc exit 0; `claude plugin validate .` passes (passed with warnings)
+- [x] `scripts/automode-check.sh` 4/4 (4 passed, 0 failed; 6 classifier requests sent)
+- [x] live with the worktree build (HEAD copy via `--plugin-dir`, own pty via `drive-pty.py`, `custom:mock:m`, auto mode): a hot reload (plugin-dir watch, `reloaded in 8.5ms`) then a prompt answers (MOCK-TEXT, 6 messages sent; `main` gives "not known to the router"); a general-purpose subagent in auto mode runs (classifier `outcome=ok`, "pong" finished); `/providers` shows `config file: ... (missing)`, classifier passed 1, `shadowLeaks 0`. Z.ai and effort reaching Z.ai (skipped - the Z.ai key is stored only under `provider-router@oleggohman-cc-things`; the `--plugin-dir` build is `provider-router@inline` with no options, and the key cannot reach it without copying the secret; effort covered by `answer.test.ts` / `anthropic.test.ts` only)
 
 ### Task 8: [Final] Update documentation
 
