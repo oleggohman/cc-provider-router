@@ -74,11 +74,12 @@ export function authHeader(auth: AnthropicRow['auth'], key: string): Record<stri
 // The OpenRouter-specific body fields: `provider.only` when a host filter is
 // set; for `anthropic/*` models thinking is disabled (they may reason by
 // default) and no effort is sent; any other model gets `output_config.effort`
-// for a known level only.
+// for a known level only. The vendor is matched in any letter case: a miss
+// would send effort to a Claude model with thinking left on.
 export function openrouterFields(model: string, only: readonly string[], effort?: string | number): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   if (only.length > 0) out.provider = { only: [...only] }
-  if (model.startsWith('anthropic/')) out.thinking = { type: 'disabled' }
+  if (model.toLowerCase().startsWith('anthropic/')) out.thinking = { type: 'disabled' }
   else if (EFFORTS.has(effort)) out.output_config = { effort }
   return out
 }

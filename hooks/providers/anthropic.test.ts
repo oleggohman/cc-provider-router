@@ -224,6 +224,14 @@ describe('openrouterFields', () => {
   test('an anthropic/ model disables thinking and sends no output_config', () => {
     expect(openrouterFields('anthropic/claude-sonnet-4.5', ['anthropic'], 'max')).toEqual({ provider: { only: ['anthropic'] }, thinking: { type: 'disabled' } })
   })
+
+  test('the anthropic/ vendor is matched in any letter case', () => {
+    for (const model of ['Anthropic/claude-sonnet-4.5', 'ANTHROPIC/Claude-Opus-4.1', 'anthropic/Claude-Haiku-4.5']) {
+      expect(openrouterFields(model, [], 'high')).toEqual({ thinking: { type: 'disabled' } })
+    }
+    // Not a vendor match: the name only contains it.
+    expect(openrouterFields('x/anthropic/claude', [], 'high')).toEqual({ output_config: { effort: 'high' } })
+  })
 })
 
 describe('openrouter row', () => {
