@@ -446,6 +446,27 @@ describe('providerSend: openrouter', () => {
     expect(p.calls.length).toBe(0)
   })
 
+  test('filter undetermined at capture: answerShadow answers the stub with the refusal staged, zero network calls, nothing kept', async () => {
+    resetShadow()
+    const p = provider([{ status: 200, text: textReply('X') }])
+    const threads = new Map<string, ThreadState>()
+    const step = stepOf(
+      {
+        route: OR,
+        event: { model: 'openrouter:z-ai/glm-4.6' },
+        config: cfg({ openrouter: ORK }, { openrouterFilter: { kind: 'undetermined', reason: 'config file check timed out' } }),
+      },
+      threads,
+    )
+    const job = capturedJob()
+    expect(await answerShadow(job, createBody, step, ioOf(p.fetch))).toBe(stubSse())
+    expect(p.calls.length).toBe(0)
+    expect(job.outcome?.kind === 'error' && job.outcome.error.text).toContain('openrouter filter undetermined: config file check timed out; requests are refused until it is resolved')
+    expect(job.outcome?.kind === 'error' && job.outcome.error.text).not.toContain(ORK)
+    expect(job.sent).toBeUndefined()
+    expect(threads.size).toBe(0)
+  })
+
   test('a routed shadow model is refused before any send, zero network calls', async () => {
     resetShadow()
     const p = provider([{ status: 200, text: textReply('X') }])

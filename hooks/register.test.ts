@@ -651,6 +651,24 @@ describe('routedStep: the engine answers in place', () => {
     expect(shadowStats()).toEqual({ shadowLeaks: 0, shadowRefused: 0, pending: 0, blind: false, classifierPassed: 0, classifierRefused: 0 })
   })
 
+  test('openrouter with an undetermined filter: a local refusal before the shadow step, the engine never asked, zero network calls', async () => {
+    resetShadow()
+    const eng = engine()
+    const p = provider([TEXT])
+    const undetermined = cfg({ openrouter: 'k-or-test-1' }, { openrouterFilter: { kind: 'undetermined', reason: 'config file unreadable' } })
+    const threads = new Map<string, ThreadState>([['main', { system: 'S', tools: [], base: [{ role: 'user', content: 'x' }] }]])
+    const { chunks, result } = await drain(routedStep(step('openrouter:z-ai/glm-4.6'), eng.next, { provider: 'openrouter', model: 'z-ai/glm-4.6' }, undetermined, io(p.fetch), threads))
+    expect(result.answer).toBe('[provider-router] openrouter error: openrouter filter undetermined: config file unreadable; requests are refused until it is resolved')
+    expect(result.stopReason).toBe('refusal')
+    expect(chunks.map(c => c.kind)).toEqual(['text', 'stop'])
+    expect(eng.seen.length).toBe(0)
+    expect(eng.network.length).toBe(0)
+    expect(p.calls.length).toBe(0)
+    expect(shadowStats().pending).toBe(0)
+    // As for any step that was not delivered: the loop's conversation is dropped.
+    expect(threads.get('main')?.base).toBeUndefined()
+  })
+
   test("an error outcome: none of the stub's chunks, then the error chunks and their result", async () => {
     resetShadow()
     const eng = engine({}, { refs: true })
