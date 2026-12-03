@@ -353,12 +353,13 @@ describe('the config file, through the registered hooks', () => {
   }
 
   // A `$` with env (HOME, no keys), an in-memory config file and a curl that
-  // answers `--version`; every stat counted, no network beneath.
-  function file$(initial?: { text: string; mtimeMs: number; error?: string }) {
+  // answers `--version`; every stat counted, no network beneath. `vars`: more
+  // env variables (a fake key).
+  function file$(initial?: { text: string; mtimeMs: number; error?: string }, vars: Record<string, string> = {}) {
     const disk: { entry?: { text: string; mtimeMs: number; error?: string } } = { entry: initial }
     const calls = { stat: 0, read: 0, fetch: 0 }
     const $ = {
-      env: { get: async (n: string) => (n === 'HOME' ? HOME : undefined) },
+      env: { get: async (n: string) => (n === 'HOME' ? HOME : vars[n]) },
       fs: {
         stat: async (p: string) => {
           calls.stat++
@@ -512,8 +513,7 @@ describe('the config file, through the registered hooks', () => {
   test('an openrouter: step whose file check times out is refused before the engine, zero network calls; /providers says why', async () => {
     resetShadow()
     const hooks = registeredAll()
-    const f = file$({ text: JSON.stringify({ contextWindows: [] }), mtimeMs: 1 })
-    f.$.env.get = async (n: string) => (n === 'HOME' ? HOME : n === 'OPENROUTER_API_KEY' ? 'k-or-fake-key-5678' : undefined)
+    const f = file$({ text: JSON.stringify({ contextWindows: [] }), mtimeMs: 1 }, { OPENROUTER_API_KEY: 'k-or-fake-key-5678' })
     const run = async () => ((await hooks('command.run').hook(f.$, { command: 'providers', args: '' })) as any).text as string
     // A finished check of a good file without the field: no filter.
     expect(await run()).toContain('openrouter filter: none')
