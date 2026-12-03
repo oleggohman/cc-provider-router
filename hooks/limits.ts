@@ -55,8 +55,11 @@ const MODEL_LIMITS: [string, Limits][] = [
 // servers that reject a max_tokens above their model's limit.
 export const DEFAULT_MAX_TOKENS = 8192
 
+// `openrouter:` ids are matched in any letter case, as openrouterFields
+// (providers/anthropic.ts) matches the vendor; other ids as written.
 function limitsOf(model: string): Limits | undefined {
-  for (const [p, l] of MODEL_LIMITS) if (model.startsWith(p)) return l
+  const id = model.startsWith('openrouter:') ? model.toLowerCase() : model
+  for (const [p, l] of MODEL_LIMITS) if (id.startsWith(p)) return l
   return undefined
 }
 

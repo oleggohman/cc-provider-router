@@ -142,4 +142,20 @@ describe('openrouter: limits', () => {
     const user = new Map([['openrouter:z-ai/glm-4.6', 100000]])
     expect(windowFor('openrouter:z-ai/glm-4.6', user)).toBe(100000)
   })
+
+  test('openrouter: ids match their row in any letter case; other prefixes and contextWindows stay exact', () => {
+    for (const id of ['openrouter:Anthropic/Claude-Sonnet-4.5', 'openrouter:ANTHROPIC/claude-sonnet-4.5']) {
+      expect(windowFor(id, none)).toBe(200000)
+      expect(maxOutputTokens(id)).toBe(64000)
+    }
+    expect(windowFor('openrouter:OpenAI/GPT-5-Chat', none)).toBe(128000)
+    expect(maxOutputTokens('openrouter:Z-AI/GLM-4.6')).toBe(32768)
+    // The direct providers' ids are matched as written.
+    expect(windowFor('openai:GPT-5', none)).toBeUndefined()
+    expect(maxOutputTokens('anthropic:Claude-Sonnet-4-5')).toBe(DEFAULT_MAX_TOKENS)
+    // A contextWindows entry is an exact id: another letter case falls to the row.
+    const user = new Map([['openrouter:anthropic/claude-sonnet-4.5', 100000]])
+    expect(windowFor('openrouter:anthropic/claude-sonnet-4.5', user)).toBe(100000)
+    expect(windowFor('openrouter:Anthropic/claude-sonnet-4.5', user)).toBe(200000)
+  })
 })
