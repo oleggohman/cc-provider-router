@@ -168,10 +168,10 @@
 - Modify: `hooks/answer.ts`, `hooks/answer.test.ts`
 - Modify: `hooks/secrets.test.ts`
 
-- [ ] write failing tests in `hooks/answer.test.ts`: with a key and filter `only [z-ai]` the send posts to `https://openrouter.ai/api/v1/messages` with `provider.only`; filter `none` sends no `provider`; filter `undetermined` returns the local refusal and makes zero fetch calls; no key still returns the missing-key message; a routed model equal to `SHADOW_MODEL` is still refused before any send
-- [ ] extend `hooks/secrets.test.ts`: an `openrouter:` route in the `ROUTES` loops and a fake key in the `keyed` config; no output contains it
-- [ ] replace the Task 1 stub with the real branch: key check, `undetermined` refusal, then `anthropicComplete(fetch, request, ANTHROPIC_ROWS.openrouter, key, secrets, undefined, openrouterFields(route.model, slugs, effort))`
-- [ ] run `npm test`, `npm run typecheck`, `npm run validate` - must pass before Task 5
+- [x] write failing tests in `hooks/answer.test.ts`: with a key and filter `only [z-ai]` the send posts to `https://openrouter.ai/api/v1/messages` with `provider.only`; filter `none` sends no `provider`; filter `undetermined` returns the local refusal and makes zero fetch calls; no key still returns the missing-key message; a routed model equal to `SHADOW_MODEL` is still refused before any send
+- [x] extend `hooks/secrets.test.ts`: an `openrouter:` route in the `ROUTES` loops and a fake key in the `keyed` config; no output contains it
+- [x] replace the Task 1 stub with the real branch: key check, `undetermined` refusal, then `anthropicComplete(fetch, request, ANTHROPIC_ROWS.openrouter, key, secrets, undefined, openrouterFields(route.model, slugs, effort))`
+- [x] run `npm test`, `npm run typecheck`, `npm run validate` - must pass before Task 5
 
 ### Task 5: Built-in limits for OpenRouter model families
 

@@ -401,12 +401,63 @@ describe('answerShadow: Esc', () => {
 })
 
 describe('providerSend: openrouter', () => {
-  test('an openrouter route returns the missing-key message and never reaches fetch', async () => {
+  const ORK = 'k-or-fake-key-5678'
+  const OR = { provider: 'openrouter', model: 'z-ai/glm-4.6' } as const
+  const REQ = { model: 'z-ai/glm-4.6', max_tokens: 10, system: 's', messages: [{ role: 'user' as const, content: 'hi' }] }
+
+  test('no key returns the missing-key message and never reaches fetch', async () => {
     const p = provider([{ status: 200, text: textReply('X') }])
-    const t = providerSend({ provider: 'openrouter', model: 'z-ai/glm-4.6' }, cfg({}), 'high', p.fetch)
+    const t = providerSend(OR, cfg({}), 'high', p.fetch)
     expect(t.ok).toBe(false)
     if (!t.ok) expect(t.message).toBe(missingKeyMessage('openrouter'))
     expect(p.calls.length).toBe(0)
+  })
+
+  test('filter only [z-ai]: posts to openrouter with provider.only and the effort', async () => {
+    const p = provider([{ status: 200, text: textReply('X') }])
+    const t = providerSend(OR, cfg({ openrouter: ORK }, { openrouterFilter: { kind: 'only', slugs: ['z-ai'] } }), 'high', p.fetch)
+    expect(t.ok).toBe(true)
+    if (!t.ok) return
+    expect(t.baseUrl).toBe('https://openrouter.ai/api')
+    const r = await t.send(REQ)
+    expect(r.ok).toBe(true)
+    expect(p.calls.length).toBe(1)
+    expect(p.calls[0]!.url).toBe('https://openrouter.ai/api/v1/messages')
+    expect(p.calls[0]!.init.headers.authorization).toBe(`Bearer ${ORK}`)
+    const body = JSON.parse(p.calls[0]!.init.body)
+    expect(body.provider).toEqual({ only: ['z-ai'] })
+    expect(body.output_config).toEqual({ effort: 'high' })
+  })
+
+  test('filter none: no provider field', async () => {
+    const p = provider([{ status: 200, text: textReply('X') }])
+    const t = providerSend(OR, cfg({ openrouter: ORK }), 'high', p.fetch)
+    expect(t.ok).toBe(true)
+    if (!t.ok) return
+    await t.send(REQ)
+    expect('provider' in JSON.parse(p.calls[0]!.init.body)).toBe(false)
+  })
+
+  test('filter undetermined: local refusal naming the reason, zero fetch calls', async () => {
+    const p = provider([{ status: 200, text: textReply('X') }])
+    const t = providerSend(OR, cfg({ openrouter: ORK }, { openrouterFilter: { kind: 'undetermined', reason: 'config file not read yet' } }), 'high', p.fetch)
+    expect(t.ok).toBe(false)
+    if (!t.ok) expect(t.message).toBe('openrouter filter undetermined: config file not read yet; requests are refused until it is resolved')
+    expect(p.calls.length).toBe(0)
+  })
+
+  test('a routed shadow model is refused before any send, zero network calls', async () => {
+    resetShadow()
+    const p = provider([{ status: 200, text: textReply('X') }])
+    const step = stepOf({
+      route: { provider: 'openrouter', model: SHADOW_MODEL },
+      event: { model: `openrouter:${SHADOW_MODEL}` },
+      config: cfg({ openrouter: ORK }),
+    })
+    const job = capturedJob()
+    expect(await answerShadow(job, createBody, step, ioOf(p.fetch))).toBe(stubSse())
+    expect(p.calls.length).toBe(0)
+    expect(job.outcome?.kind === 'error' && job.outcome.error.text).toContain('shadow model')
   })
 })
 

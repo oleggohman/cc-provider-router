@@ -24,6 +24,7 @@ const KEYS = {
   anthropic: 'ANKEYvalue4567efgh',
   zai: 'ZAKEYvalue89abijkl',
   xai: 'XAIKEYvalue2345ijkl',
+  openrouter: 'ORKEYvalue6789mnop',
   gw: 'GWKEYvaluecdefmnop',
 }
 const ALL = Object.values(KEYS)
@@ -33,6 +34,7 @@ const OPTIONS = {
   anthropicApiKey: '',
   zaiApiKey: '',
   xaiApiKey: KEYS.xai,
+  openrouterApiKey: '',
   customEndpoints: ['gw=http://gw.example.internal:4000/v1', `broken=${KEYS.gw}`, 'nourl='],
   contextWindows: [`bad=${KEYS.openai}`],
 }
@@ -41,6 +43,7 @@ const ENV: Record<string, string> = {
   ROUTER_ANTHROPIC_API_KEY: KEYS.anthropic,
   ZAI_API_KEY: KEYS.zai,
   XAI_API_KEY: KEYS.xai,
+  OPENROUTER_API_KEY: KEYS.openrouter,
   ROUTER_CUSTOM_API_KEYS: `gw=${KEYS.gw},${KEYS.openai}`,
 }
 
@@ -68,6 +71,7 @@ const ROUTES = [
   { model: 'anthropic:claude-sonnet-4-5', route: { provider: 'anthropic', model: 'claude-sonnet-4-5' } },
   { model: 'zai:glm-5.3', route: { provider: 'zai', model: 'glm-5.3' } },
   { model: 'xai:grok-4.7', route: { provider: 'xai', model: 'grok-4.7' } },
+  { model: 'openrouter:z-ai/glm-4.6', route: { provider: 'openrouter', model: 'z-ai/glm-4.6' } },
   { model: 'custom:gw:llama-3', route: { provider: 'custom', name: 'gw', model: 'llama-3' } },
 ] as const
 
@@ -169,7 +173,7 @@ describe('no key value in any output', () => {
         }),
       } as any
     }
-    const keyed = { ...c, keys: { ...c.keys, anthropic: KEYS.anthropic, zai: KEYS.zai } }
+    const keyed = { ...c, keys: { ...c.keys, anthropic: KEYS.anthropic, zai: KEYS.zai, openrouter: KEYS.openrouter } }
     for (const r of ROUTES) {
       const fetch = curlFetch(spawn, { signal: new AbortController().signal, timeoutMs: 570_000, secrets: secretsOf(keyed) })
       const target = providerSend(r.route as any, keyed, 'high', fetch)

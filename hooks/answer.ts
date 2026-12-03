@@ -32,7 +32,7 @@ import { withContextHint } from './context.ts'
 import { localError, type ErrorReply } from './errors.ts'
 import { maxOutputTokens } from './limits.ts'
 import type { LoopEntry } from './loop-store.ts'
-import { ANTHROPIC_ROWS, complete as anthropicComplete } from './providers/anthropic.ts'
+import { ANTHROPIC_ROWS, complete as anthropicComplete, openrouterFields } from './providers/anthropic.ts'
 import { complete as openaiComplete, targetFor } from './providers/openai.ts'
 import { buildRequest, type ProviderRequest } from './request.ts'
 import { routeLabel, type Route } from './route.ts'
@@ -124,8 +124,16 @@ export function providerSend(route: Route, cfg: Config, effort: string | number 
     if (!apiKey) return { ok: false, message: missingKeyMessage(route.provider) }
     return { ok: true, baseUrl: row.baseUrl, send: request => anthropicComplete(fetch, request, row, apiKey, secrets, effort) }
   }
-  // Replaced by the real dispatch (filter, effort fields) in a later task.
-  if (route.provider === 'openrouter') return { ok: false, message: missingKeyMessage('openrouter') }
+  if (route.provider === 'openrouter') {
+    const row = ANTHROPIC_ROWS.openrouter
+    const apiKey = cfg.keys.openrouter
+    if (!apiKey) return { ok: false, message: missingKeyMessage('openrouter') }
+    // Fails closed: a filter that was configured but cannot be determined sends nothing.
+    const filter = cfg.openrouterFilter
+    if (filter.kind === 'undetermined') return { ok: false, message: `openrouter filter undetermined: ${filter.reason}; requests are refused until it is resolved` }
+    const extra = openrouterFields(route.model, filter.kind === 'only' ? filter.slugs : [], effort)
+    return { ok: true, baseUrl: row.baseUrl, send: request => anthropicComplete(fetch, request, row, apiKey, secrets, undefined, extra) }
+  }
   const t = targetFor(route, cfg)
   if (!t.ok) return { ok: false, message: t.message }
   return { ok: true, baseUrl: t.target.baseUrl, send: request => openaiComplete(fetch, request, effort, t.target, secrets) }
