@@ -367,15 +367,25 @@ function listSource(options: Options, field: 'customEndpoints' | 'contextWindows
   return { items: list(file.good?.fields[field]), label: `${FILE_LABEL} ${field}` }
 }
 
-// A provider slug as OpenRouter writes it (`z-ai`, `deepinfra/fp8`).
-const SLUG_RE = /^[a-z0-9._/-]+$/
+// A provider slug as OpenRouter writes it (`z-ai`, `deepinfra/fp8`), at most
+// 64 characters.
+const SLUG_RE = /^[a-z0-9._/-]{1,64}$/
 
 // The filter entries as slugs: trimmed, lowercased, `zai` as `z-ai`, deduped;
 // an entry that is not a slug (or not a string) is dropped with a warning.
-export function normalizeProviderSlugs(items: readonly unknown[], label: string, warnings: string[]): string[] {
+// `secrets`: every configured key. An entry equal to one in any letter case
+// (a key pasted into the list) is dropped with a warning that does not quote
+// it: lowercased, it would pass as a slug, be sent to OpenRouter and shown by
+// /providers, and `redact` (case-sensitive) would miss it.
+export function normalizeProviderSlugs(items: readonly unknown[], label: string, warnings: string[], secrets: readonly string[] = []): string[] {
+  const keys = secrets.map(k => k.trim().toLowerCase()).filter(Boolean)
   const slugs: string[] = []
   items.forEach((raw, i) => {
     let slug = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+    if (slug && keys.includes(slug)) {
+      warnings.push(`${label} entry ${i + 1} skipped: it is a configured API key, not a provider slug`)
+      return
+    }
     if (slug === 'zai') slug = 'z-ai'
     if (!SLUG_RE.test(slug)) {
       warnings.push(`${label} entry ${i + 1} skipped: expected a provider slug like z-ai`)
@@ -394,7 +404,8 @@ export function normalizeProviderSlugs(items: readonly unknown[], label: string,
 // 3. Else a file field that is present: not a list, or non-empty with no valid
 //    entry, is `undetermined`; `[]` is `none`; otherwise `only`.
 // 4. Else `none`.
-export function openrouterFilterOf(options: Options, file: ConfigFile | undefined, warnings: string[]): OpenRouterFilter {
+// `secrets`: every configured key (see normalizeProviderSlugs).
+export function openrouterFilterOf(options: Options, file: ConfigFile | undefined, warnings: string[], secrets: readonly string[] = []): OpenRouterFilter {
   const opt: unknown = options.openrouterProviders
   if (opt !== undefined && !Array.isArray(opt) && typeof opt !== 'string') {
     warnings.push('openrouterProviders: expected a list of strings; openrouter: requests are refused')
@@ -402,7 +413,7 @@ export function openrouterFilterOf(options: Options, file: ConfigFile | undefine
   }
   const own = Array.isArray(opt) ? opt : typeof opt === 'string' && opt.trim() ? [opt] : []
   const resolve = (items: readonly unknown[], label: string, none: string): OpenRouterFilter => {
-    const slugs = normalizeProviderSlugs(items, label, warnings)
+    const slugs = normalizeProviderSlugs(items, label, warnings, secrets)
     return slugs.length > 0 ? { kind: 'only', slugs } : { kind: 'undetermined', reason: none }
   }
   if (own.length > 0) return resolve(own, 'openrouterProviders', 'every openrouterProviders entry is invalid')
@@ -465,7 +476,8 @@ export function buildConfig(env: EnvPart, options: Options, file?: ConfigFile): 
   if (!knownSwitch(options.autoModeClassifier)) warnings.push('autoModeClassifier: expected true or false; the classifier is off')
   if (file && file.status !== 'missing' && file.good) warnings.push(...file.good.warnings)
 
-  const openrouterFilter = openrouterFilterOf(options, file, warnings)
+  // Every key, also of a custom endpoint that is not configured (secretsOf lists only those in use).
+  const openrouterFilter = openrouterFilterOf(options, file, warnings, [...Object.values(env.keys), ...env.customKeys.values()])
 
   const cfg: Config = { keys: env.keys, custom, contextWindows, autoModeClassifier: classifierOn(options, file), openrouterFilter, warnings }
   const secrets = secretsOf(cfg)

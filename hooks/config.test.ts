@@ -662,4 +662,32 @@ describe('openrouterProviders filter', () => {
     expect((await fileConfig(json({ openrouterProviders: ['openai'] }), { ...EMPTY, openrouterProviders: ' ' })).cfg.openrouterFilter).toEqual(only('openai'))
     expect((await fileConfig(undefined, { ...EMPTY, openrouterProviders: 'zai' })).cfg.openrouterFilter).toEqual(only('z-ai'))
   })
+
+  test('an entry equal to a configured key (any case) is dropped with a warning that does not quote it', async () => {
+    const OR = 'ORKEYfake0123456789'
+    const GW = 'gwkeyfake-abcdef.0123'
+    const $ = fakeEnv({ OPENROUTER_API_KEY: OR, ROUTER_CUSTOM_API_KEYS: `gw=${GW}` })
+    const cfg = await loadConfig($, { ...EMPTY, openrouterProviders: [OR.toLowerCase(), 'openai', ` ${GW.toUpperCase()} `] })
+    expect(cfg.openrouterFilter).toEqual(only('openai'))
+    expect(cfg.warnings).toEqual([
+      'openrouterProviders entry 1 skipped: it is a configured API key, not a provider slug',
+      'openrouterProviders entry 3 skipped: it is a configured API key, not a provider slug',
+    ])
+    // Nothing left but a key: undetermined, never none.
+    undetermined(await loadConfig($, { ...EMPTY, openrouterProviders: [OR] }))
+    // The file's list goes through the same check.
+    const f = fakeFs({ HOME, OPENROUTER_API_KEY: OR }, { [PATH]: { text: json({ openrouterProviders: [OR.toLowerCase(), 'x-ai'] }), mtimeMs: 1 } })
+    const file = newConfigFile()
+    await reloadFileIfChanged(f.$, file)
+    const fromFile = await loadConfig(f.$, EMPTY, file)
+    expect(fromFile.openrouterFilter).toEqual(only('x-ai'))
+    expect(JSON.stringify([fromFile.warnings, fromFile.openrouterFilter]).toLowerCase().includes(OR.toLowerCase())).toBe(false)
+  })
+
+  test('a slug is at most 64 characters', async () => {
+    const ok = 'a'.repeat(64)
+    const { cfg } = await fileConfig(undefined, { ...EMPTY, openrouterProviders: [ok, 'b'.repeat(65)] })
+    expect(cfg.openrouterFilter).toEqual(only(ok))
+    expect(cfg.warnings).toEqual(['openrouterProviders entry 2 skipped: expected a provider slug like z-ai'])
+  })
 })

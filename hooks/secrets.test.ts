@@ -113,6 +113,54 @@ describe('no key value in any output', () => {
     assertClean('config file read error', [file.error, statusText(await loadConfig(failing, OPTIONS, file), shadowStats())])
   })
 
+  test('a key pasted into openrouterProviders (settings or file) reaches no warning, /providers line or request, in any letter case', async () => {
+    // The slug normalization lowercases, which a case-sensitive redaction would miss.
+    const cleanAnyCase = (label: string, outputs: unknown[]) => {
+      const text = JSON.stringify(outputs).toLowerCase()
+      for (const k of ALL) {
+        if (text.includes(k.toLowerCase())) throw new Error(`${label}: output contains a test key value (in some case)`)
+      }
+    }
+    const pasted = [KEYS.xai, KEYS.openrouter.toLowerCase(), ` ${KEYS.gw.toUpperCase()} `, KEYS.zai]
+    const messages = { model: 'z-ai/glm-4.6', max_tokens: 10, system: 's', messages: [{ role: 'user' as const, content: 'hi' }] }
+    const sent = async (c: any) => {
+      const p = provider([{ status: 200, text: JSON.stringify({ model: 'm', content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' }) }])
+      const target = providerSend({ provider: 'openrouter', model: 'z-ai/glm-4.6' }, c, 'high', p.fetch)
+      if (target.ok) await target.send(messages)
+      return { target, bodies: p.calls.map(call => call.init.body) }
+    }
+
+    // Settings list: the keys are dropped, the real slug stays.
+    const c = await loadConfig(env, { ...OPTIONS, openrouterProviders: [...pasted, 'openai'] })
+    expect(c.openrouterFilter).toEqual({ kind: 'only', slugs: ['openai'] })
+    expect(c.warnings.filter(w => w.includes('openrouterProviders')).length).toBe(pasted.length)
+    const out = await sent(c)
+    expect(out.bodies.length).toBe(1)
+    expect(JSON.parse(out.bodies[0]).provider).toEqual({ only: ['openai'] })
+    cleanAnyCase('filter option', [c.warnings, c.openrouterFilter, statusText(c, shadowStats()), out.bodies])
+
+    // Nothing but keys: undetermined, the request is refused, nothing is sent.
+    const onlyKeys = await loadConfig(env, { ...OPTIONS, openrouterProviders: pasted })
+    expect(onlyKeys.openrouterFilter.kind).toBe('undetermined')
+    const refused = await sent(onlyKeys)
+    expect(refused.target.ok).toBe(false)
+    expect(refused.bodies.length).toBe(0)
+    cleanAnyCase('filter option, keys only', [onlyKeys.warnings, onlyKeys.openrouterFilter, statusText(onlyKeys, shadowStats()), refused.target])
+
+    // The config file's list goes through the same check.
+    const text = JSON.stringify({ openrouterProviders: [...pasted, 'x-ai'] })
+    const $ = {
+      env: { get: async (n: string) => (n === 'HOME' ? '/home/t' : ENV[n]) },
+      fs: { stat: async () => ({ kind: 'file', size: text.length, mtimeMs: 1, isLink: false }), exists: async () => true, read: async () => text },
+    }
+    const file = newConfigFile()
+    await reloadFileIfChanged($, file)
+    const fromFile = await loadConfig($, OPTIONS, file)
+    expect(fromFile.openrouterFilter).toEqual({ kind: 'only', slugs: ['x-ai'] })
+    const fileOut = await sent(fromFile)
+    cleanAnyCase('filter file', [fromFile.warnings, fromFile.openrouterFilter, statusText(fromFile, shadowStats()), fileOut.bodies])
+  })
+
   test('routed steps: provider errors echoing the key, thrown errors, success', async () => {
     const c = await loadConfig(env, OPTIONS)
     const outputs: unknown[] = []

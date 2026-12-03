@@ -209,7 +209,10 @@ them as `provider.only`. Set it in the settings screen or in the
   `z-ai`, `openai`, `anthropic`. Copy them from there. A slug may have a
   quantization part, such as `deepinfra/fp8`.
 - `zai` is accepted as an alias for `z-ai`. Entries are trimmed, lowercased
-  and deduplicated; an entry that is not a slug is skipped with a warning.
+  and deduplicated; an entry that is not a slug (letters, digits, `.`, `_`,
+  `-`, `/`, at most 64 characters) is skipped with a warning. So is an entry
+  equal to one of your configured keys: a key pasted here by mistake is never
+  sent or shown.
 - No filter (field absent, or `[]`): any host.
 - **The filter fails closed.** If a filter is set but cannot be determined,
   every `openrouter:` request is refused and nothing is sent. That covers a
