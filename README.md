@@ -213,7 +213,7 @@ them as `provider.only`. Set it in the settings screen or in the
 - No filter (field absent, or `[]`): any host.
 - **The filter fails closed.** If a filter is set but cannot be determined,
   every `openrouter:` request is refused and nothing is sent. That covers a
-  settings list with no valid entry, a file field that is not a list or has no
+  settings value that is not a list or has no valid entry, a file field that is not a list or has no
   valid entry, and a config file that is bad or unreadable. It also covers
   the case where no filter is set at all while the config file has not been
   read yet or is broken, because the file might hold a filter. An earlier

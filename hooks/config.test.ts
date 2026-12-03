@@ -643,12 +643,23 @@ describe('openrouterProviders filter', () => {
     }
     // Never read at all.
     expect(withFileUnchecked(buildConfig(env, EMPTY, newConfigFile()), EMPTY).openrouterFilter).toEqual(timedOut)
-    // An option that decides is kept: a valid list, and an undetermined one.
+    // An option that decides is kept: a valid list, and the undetermined ones.
     const file = newConfigFile()
-    for (const options of [{ ...EMPTY, openrouterProviders: ['zai'] }, { ...EMPTY, openrouterProviders: ['!!'] }]) {
-      const cfg = buildConfig(env, options, file)
-      expect(withFileUnchecked(cfg, options)).toBe(cfg)
+    for (const options of [{ ...EMPTY, openrouterProviders: ['zai'] }, { ...EMPTY, openrouterProviders: ['!!'] }, { ...EMPTY, openrouterProviders: 5 }]) {
+      const cfg = buildConfig(env, options as any, file)
+      expect(withFileUnchecked(cfg, options as any)).toBe(cfg)
     }
     expect(buildConfig(env, { ...EMPTY, openrouterProviders: ['zai'] }, file).openrouterFilter).toEqual(only('z-ai'))
+  })
+
+  test('fail closed: an option that is neither a list nor a string is undetermined with a warning, never none', async () => {
+    for (const v of [5, 0, true, false, {}, null]) {
+      const { cfg } = await fileConfig(json({ openrouterProviders: ['openai'] }), { ...EMPTY, openrouterProviders: v as any })
+      undetermined(cfg)
+      expect(cfg.warnings).toEqual(['openrouterProviders: expected a list of strings; openrouter: requests are refused'])
+    }
+    // A blank string is an unset option: the file decides.
+    expect((await fileConfig(json({ openrouterProviders: ['openai'] }), { ...EMPTY, openrouterProviders: ' ' })).cfg.openrouterFilter).toEqual(only('openai'))
+    expect((await fileConfig(undefined, { ...EMPTY, openrouterProviders: 'zai' })).cfg.openrouterFilter).toEqual(only('z-ai'))
   })
 })

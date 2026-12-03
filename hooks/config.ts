@@ -387,7 +387,8 @@ export function normalizeProviderSlugs(items: readonly unknown[], label: string,
 }
 
 // The openrouterProviders filter; fails closed (rules in the header).
-// 1. A non-empty option is normalized; no valid entry is `undetermined`.
+// 1. A non-empty option is normalized; no valid entry is `undetermined`, and
+//    so is an option that is neither a list nor a string (a blank string is unset).
 // 2. Else a never-read file, or a bad one (even after a good version), is
 //    `undetermined`; a missing file is `none`.
 // 3. Else a file field that is present: not a list, or non-empty with no valid
@@ -395,6 +396,10 @@ export function normalizeProviderSlugs(items: readonly unknown[], label: string,
 // 4. Else `none`.
 export function openrouterFilterOf(options: Options, file: ConfigFile | undefined, warnings: string[]): OpenRouterFilter {
   const opt: unknown = options.openrouterProviders
+  if (opt !== undefined && !Array.isArray(opt) && typeof opt !== 'string') {
+    warnings.push('openrouterProviders: expected a list of strings; openrouter: requests are refused')
+    return { kind: 'undetermined', reason: 'openrouterProviders is not a list' }
+  }
   const own = Array.isArray(opt) ? opt : typeof opt === 'string' && opt.trim() ? [opt] : []
   const resolve = (items: readonly unknown[], label: string, none: string): OpenRouterFilter => {
     const slugs = normalizeProviderSlugs(items, label, warnings)
