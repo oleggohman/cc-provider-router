@@ -12,6 +12,7 @@ import {
   refreshWithin,
   reloadFileIfChanged,
   secretsOf,
+  withFileUnchecked,
   type ConfigFile,
 } from './config.ts'
 
@@ -621,5 +622,33 @@ describe('openrouterProviders filter', () => {
     await reloadFileIfChanged(f.$, file)
     expect(file.status).toBe('missing')
     expect((await loadConfig(f.$, EMPTY, file)).openrouterFilter).toEqual({ kind: 'none' })
+  })
+
+  test('fail closed: a file check that did not finish is undetermined unless a non-empty option decides', async () => {
+    const env = { keys: {}, customKeys: new Map(), warnings: [] }
+    const timedOut = { kind: 'undetermined', reason: 'config file check timed out' }
+    // Whatever the last state said: loaded without the field, loaded with one, missing.
+    for (const text of [json({ contextWindows: [] }), json({ openrouterProviders: ['openai'] }), undefined]) {
+      const f = fakeFs({ HOME }, text === undefined ? {} : { [PATH]: { text, mtimeMs: 1 } })
+      const file = newConfigFile()
+      await reloadFileIfChanged(f.$, file)
+      for (const options of [EMPTY, { ...EMPTY, openrouterProviders: [] }, { ...EMPTY, openrouterProviders: '  ' }]) {
+        const cfg = buildConfig(env, options, file)
+        expect(cfg.openrouterFilter.kind).not.toBe('undetermined')
+        const unchecked = withFileUnchecked(cfg, options)
+        expect(unchecked.openrouterFilter).toEqual(timedOut)
+        // Only the filter differs; the config it was built from is untouched.
+        expect({ ...unchecked, openrouterFilter: cfg.openrouterFilter }).toEqual(cfg)
+      }
+    }
+    // Never read at all.
+    expect(withFileUnchecked(buildConfig(env, EMPTY, newConfigFile()), EMPTY).openrouterFilter).toEqual(timedOut)
+    // An option that decides is kept: a valid list, and an undetermined one.
+    const file = newConfigFile()
+    for (const options of [{ ...EMPTY, openrouterProviders: ['zai'] }, { ...EMPTY, openrouterProviders: ['!!'] }]) {
+      const cfg = buildConfig(env, options, file)
+      expect(withFileUnchecked(cfg, options)).toBe(cfg)
+    }
+    expect(buildConfig(env, { ...EMPTY, openrouterProviders: ['zai'] }, file).openrouterFilter).toEqual(only('z-ai'))
   })
 })

@@ -218,7 +218,9 @@ them as `provider.only`. Set it in the settings screen or in the
   the case where no filter is set at all while the config file has not been
   read yet or is broken, because the file might hold a filter. An earlier
   good version of a broken file does not count for the filter (unlike the
-  other lists, which keep their last good values). The refusal reads
+  other lists, which keep their last good values). The same goes for a step
+  whose check of the file did not finish within 1 s (`config file check timed
+  out`): the filter read earlier is not trusted. The refusal reads
   `openrouter filter undetermined: <reason>; requests are refused until it is
   resolved`. Fix the file (no restart needed) and the next request goes
   through.

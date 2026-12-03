@@ -64,7 +64,8 @@ are in `README.md`; the engine behaviour the design depends on is in
   otherwise (a bad, unreadable or unchecked file is off). **The
   `openrouterProviders` filter fails closed** (`openrouterFilterOf`, header of
   `config.ts`): an unreadable, bad or never-read file (an earlier good
-  version does not count) makes the filter `undetermined` even when no filter is set,
+  version does not count), or a step whose file check timed out
+  (`withFileUnchecked`), makes the filter `undetermined` even when no filter is set,
   and `openrouter:` requests are refused before anything is sent; a field that
   is not a list or has no valid entry is `undetermined` too. Only an absent
   field, `[]` or a missing file means no filter. Any change there needs a

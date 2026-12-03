@@ -507,6 +507,45 @@ describe('the config file, through the registered hooks', () => {
     resetShadow()
   })
 
+  // The openrouterProviders filter (config.ts): a file check that did not
+  // finish within its bound never leaves the last state's filter in force.
+  test('an openrouter: step whose file check times out is refused before the engine, zero network calls; /providers says why', async () => {
+    resetShadow()
+    const hooks = registeredAll()
+    const f = file$({ text: JSON.stringify({ contextWindows: [] }), mtimeMs: 1 })
+    f.$.env.get = async (n: string) => (n === 'HOME' ? HOME : n === 'OPENROUTER_API_KEY' ? 'k-or-fake-key-5678' : undefined)
+    const run = async () => ((await hooks('command.run').hook(f.$, { command: 'providers', args: '' })) as any).text as string
+    // A finished check of a good file without the field: no filter.
+    expect(await run()).toContain('openrouter filter: none')
+    // The file now holds a filter, but its check hangs past the bound.
+    f.disk.entry = { text: JSON.stringify({ openrouterProviders: ['zai'] }), mtimeMs: 2 }
+    f.$.fs.stat = () => (f.calls.stat++, new Promise<never>(() => undefined))
+    f.$.clock.sleep = async () => undefined
+    let engineCalls = 0
+    const engineNext = Object.assign(async function* () { engineCalls++ }, { signal: new AbortController().signal })
+    const out = await drain(hooks('turn.step').hook(f.$, step('openrouter:z-ai/glm-4.6'), engineNext))
+    expect(out.result.answer).toContain('openrouter filter undetermined: config file check timed out; requests are refused until it is resolved')
+    expect(out.result.stopReason).toBe('refusal')
+    expect(engineCalls).toBe(0)
+    expect(f.calls.fetch).toBe(0)
+    expect(shadowStats().pending).toBe(0)
+    expect(await run()).toContain('openrouter filter: undetermined (config file check timed out); openrouter: requests are refused')
+    // Another provider's step is not held back by the filter: it gets its own (missing key) error.
+    const other = await drain(hooks('turn.step').hook(f.$, step('openai:gpt-5'), engineNext))
+    expect(other.result.answer).toContain('OPENAI_API_KEY')
+    expect(f.calls.fetch).toBe(0)
+    resetShadow()
+  })
+
+  test('a non-empty openrouterProviders option decides even when the file check times out', async () => {
+    const hooks = registeredAll({ openrouterProviders: ['zai'] })
+    const f = file$({ text: JSON.stringify({ contextWindows: [] }), mtimeMs: 1 })
+    f.$.fs.stat = () => new Promise<never>(() => undefined)
+    f.$.clock.sleep = async () => undefined
+    const text = ((await hooks('command.run').hook(f.$, { command: 'providers', args: '' })) as any).text as string
+    expect(text).toContain('openrouter filter: only z-ai')
+  })
+
   test('/providers re-reads a changed file and shows the config-file line', async () => {
     const hooks = registeredAll()
     const f = file$()

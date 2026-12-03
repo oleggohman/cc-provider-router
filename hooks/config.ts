@@ -24,7 +24,9 @@
 // filter is not kept, unlike the lists above), or a field that is not a list
 // or has no valid entry, is `undetermined` (openrouter: requests refused),
 // never `none`. Only an absent field, `[]`, a missing file (deleting the file
-// removes its filter) or no tracked file means no filter.
+// removes its filter) or no tracked file means no filter. A step whose file
+// check timed out is `undetermined` too, whatever the last state said
+// (withFileUnchecked).
 //
 // Key values never appear in warnings or messages; file errors never quote
 // the file's text.
@@ -409,6 +411,15 @@ export function openrouterFilterOf(options: Options, file: ConfigFile | undefine
   if (!Array.isArray(raw)) return { kind: 'undetermined', reason: `${FILE_LABEL} openrouterProviders is not a list` }
   if (raw.length === 0) return { kind: 'none' }
   return resolve(raw, `${FILE_LABEL} openrouterProviders`, `every ${FILE_LABEL} openrouterProviders entry is invalid`)
+}
+
+// `cfg` for a step whose file check did not finish in time (refreshWithin
+// returned false): the file's last state may be stale, so the filter is
+// `undetermined` unless the option decides it (a non-empty list, valid or
+// not). Nothing else changes: the classifier has its own rule (register.ts).
+export function withFileUnchecked(cfg: Config, options: Options): Config {
+  if (openrouterFilterOf(options, undefined, []).kind !== 'none') return cfg
+  return { ...cfg, openrouterFilter: { kind: 'undetermined', reason: 'config file check timed out' } }
 }
 
 // The merged config: the env part (kept across file re-reads), the options

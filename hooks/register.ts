@@ -15,6 +15,7 @@ import {
   newConfigFile,
   refreshWithin,
   secretsOf,
+  withFileUnchecked,
   type Config,
   type ConfigFile,
   type EnvPart,
@@ -154,15 +155,18 @@ async function cachedConfig($: any, options: Parameters<Register>[1], cache: Con
 }
 
 // The config after an mtime-checked re-read of the config file (bounded at
-// 1 s; a timed-out check leaves the last state), with the fetch hook's
-// cached classifier value updated in the same step. Env keys are kept (the
-// env part is loaded first, so a failed env read fails the step as before).
+// 1 s; a timed-out check leaves the last state, except for the openrouter
+// filter, which is then undetermined for this call: withFileUnchecked), with
+// the fetch hook's cached classifier value updated in the same step. Env
+// keys are kept (the env part is loaded first, so a failed env read fails
+// the step as before).
 async function freshConfig($: any, options: Parameters<Register>[1], cache: ConfigCache, shadowOptions: ShadowOptions): Promise<Config> {
   await envOf($, options, cache)
   const file = fileOf(cache)
-  await refreshWithin($, file, CONFIG_FILE_TIMEOUT_MS)
+  const done = await refreshWithin($, file, CONFIG_FILE_TIMEOUT_MS)
   shadowOptions.autoModeClassifier = classifierOn(options, file)
-  return cachedConfig($, options, cache)
+  const cfg = await cachedConfig($, options, cache)
+  return done ? cfg : withFileUnchecked(cfg, options)
 }
 
 // Rule 3's question for a request that matches the classifier predicate: the
