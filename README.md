@@ -287,7 +287,7 @@ Z.ai offers GLM-5.4 with a 1M window only when asked for through the `[1m]`
 suffix (`zai:glm-5.4[1m]`); the router still counts 200K for that id unless
 you add a `contextWindows` entry for it (`zai:glm-5.4[1m]=1000000`).
 | `xai:grok-build*` | 256K |
-| `openrouter:<vendor>/...` | the same families as above: `anthropic/claude-*`, `z-ai/glm*` (`glm-4.5*`: 128K), `openai/gpt-*`, `x-ai/grok-*` |
+| `openrouter:<vendor>/...` | the same families as above: `anthropic/claude-*`, `z-ai/glm*` (`glm-4.5*`: 128K), `openai/gpt-*`, `openai/o1*`, `o3*`, `o4-mini*`, `x-ai/grok-*` |
 
 The router compacts a routed main session after a turn that used 85% of the
 input room: the window less the model's output limit, which every request
@@ -587,7 +587,7 @@ id anywhere); anything else is refused, and auto mode fails closed.
   | `anthropic:claude-sonnet*`, `claude-haiku*` | 64000 |
   | `zai:glm*` (`glm-5.3`, `glm-5.4`, ...) | 32768 |
   | `xai:grok-4*`, `xai:grok-build*` | 32768 (assumed: xAI publishes no maximum) |
-  | `openrouter:<vendor>/...` | the same limit as the family above (`anthropic/claude-*`, `z-ai/glm*`, `openai/gpt-*`, `x-ai/grok-*`) |
+  | `openrouter:<vendor>/...` | the same limit as the family above (`anthropic/claude-*`, `z-ai/glm*`, `openai/gpt-*`, `openai/o1*`, `o3*`, `o4-mini*`, `x-ai/grok-*`) |
   | everything else, every `custom:` model | 8192, not configurable |
 
   A very long file write on an 8192 model can stop at the limit.

@@ -117,6 +117,20 @@ describe('openrouter: limits', () => {
     expect(maxOutputTokens('openrouter:openai/gpt-5-chat')).toBe(16384)
     expect(windowFor('openrouter:x-ai/grok-4.20-x', none)).toBe(1000000)
     expect(windowFor('openrouter:x-ai/grok-4-fast', none)).toBe(500000)
+    expect(windowFor('openrouter:openai/o1-mini', none)).toBe(128000)
+    expect(maxOutputTokens('openrouter:openai/o1-mini')).toBe(65536)
+  })
+
+  test('the OpenAI o-series, as the direct openai: rows', () => {
+    for (const id of ['o1', 'o1-pro', 'o3', 'o3-mini', 'o3-pro', 'o4-mini', 'o4-mini-high']) {
+      expect(windowFor(`openrouter:openai/${id}`, none)).toBe(200000)
+      expect(maxOutputTokens(`openrouter:openai/${id}`)).toBe(100000)
+      // Each row repeats the direct one.
+      expect(windowFor(`openrouter:openai/${id}`, none)).toBe(windowFor(`openai:${id}`, none))
+      expect(maxOutputTokens(`openrouter:openai/${id}`)).toBe(maxOutputTokens(`openai:${id}`))
+    }
+    expect(windowFor('openrouter:openai/o1-mini', none)).toBe(windowFor('openai:o1-mini', none))
+    expect(maxOutputTokens('openrouter:openai/o1-mini')).toBe(maxOutputTokens('openai:o1-mini'))
   })
 
   test('unknown openrouter: models have no window and the default output limit', () => {
