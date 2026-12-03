@@ -68,7 +68,8 @@ are in `README.md`; the engine behaviour the design depends on is in
   (`withFileUnchecked`), makes the filter `undetermined` even when no filter is set,
   and `openrouter:` requests are refused before anything is sent; a field that
   is not a list or has no valid entry is `undetermined` too. Only an absent
-  field, `[]` or a missing file means no filter. Any change there needs a
+  field, `[]` or a missing file (a stat that failed with ENOENT, never
+  another stat failure, which is `error`) means no filter. Any change there needs a
   test asserting zero network calls. Never call
   `$.session.authorize()` or set `init.auth`: routed calls bill the
   configured key, never the subscription.

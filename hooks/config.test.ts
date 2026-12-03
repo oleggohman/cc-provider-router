@@ -450,6 +450,72 @@ describe('config file: re-read rules', () => {
     expect(classifierOn({}, file)).toBe(false)
   })
 
+  // A file that vanished from view (`exists` false): how the stat failed decides.
+  const vanished = async (err: unknown, vars: Record<string, string> = { HOME }) => {
+    const path = `${vars.HOME}/.claude/provider-router.json`
+    const f = fakeFs(vars, { [path]: { text: json({ openrouterProviders: ['openai'] }), mtimeMs: 1 } })
+    const file = newConfigFile()
+    await reloadFileIfChanged(f.$, file)
+    expect(file.status).toBe('loaded')
+    delete f.files[path]
+    f.$.fs.stat = async () => {
+      throw err
+    }
+    await reloadFileIfChanged(f.$, file)
+    return { file, cfg: await loadConfig(f.$, EMPTY, file) }
+  }
+
+  test('a stat failure is a missing file only when it says ENOENT (the code, or the host message)', async () => {
+    for (const err of [Object.assign(new Error('no such file'), { code: 'ENOENT' }), new Error(`$.fs.stat(${PATH}) failed: ENOENT`)]) {
+      const { file, cfg } = await vanished(err)
+      expect(file.status).toBe('missing')
+      expect(file.good).toBeUndefined()
+      expect(cfg.openrouterFilter).toEqual({ kind: 'none' })
+      expect(cfg.autoModeClassifier).toBe(true)
+    }
+  })
+
+  test('any other stat failure is an error even when exists() says false: filter undetermined, classifier off', async () => {
+    const errors = [
+      Object.assign(new Error('permission denied'), { code: 'EACCES' }),
+      Object.assign(new Error('i/o error'), { code: 'EIO' }),
+      // A code that is not ENOENT decides, whatever the message says.
+      Object.assign(new Error('failed: ENOENT'), { code: 'EACCES' }),
+      new Error(`$.fs.stat(${PATH}) failed: EACCES`),
+      new Error('boom'),
+      'not an error object',
+      undefined,
+    ]
+    for (const err of errors) {
+      const { file, cfg } = await vanished(err)
+      expect(file.status).toBe('error')
+      expect(String(file.error)).toContain('cannot stat it')
+      // The last good version stays for the lists, but never decides the filter.
+      expect(file.good).toBeDefined()
+      expect(cfg.openrouterFilter.kind).toBe('undetermined')
+      expect(cfg.autoModeClassifier).toBe(false)
+    }
+    expect((await vanished(Object.assign(new Error('x'), { code: 'EACCES' }))).file.error).toBe('cannot stat it (EACCES)')
+  })
+
+  test('ENOENT in the path alone does not make a stat failure a missing file', async () => {
+    const home = '/home/ENOENT'
+    const { file, cfg } = await vanished(new Error(`$.fs.stat(${home}/.claude/provider-router.json) failed: EACCES`), { HOME: home })
+    expect(file.status).toBe('error')
+    expect(cfg.openrouterFilter.kind).toBe('undetermined')
+  })
+
+  test('a stat that says ENOENT while exists() fails or says true is an error', async () => {
+    for (const exists of [async () => true, async () => Promise.reject(new Error('refused'))]) {
+      const f = fakeFs({ HOME }, {})
+      f.$.fs.exists = exists as any
+      const file = newConfigFile()
+      await reloadFileIfChanged(f.$, file)
+      expect(file.status).toBe('error')
+      expect(classifierOn({}, file)).toBe(false)
+    }
+  })
+
   test('env keys are kept across a re-read: buildConfig over the same env part reads no env', async () => {
     const f = fakeFs({ HOME, OPENAI_API_KEY: 'env-oa' }, { [PATH]: { text: json({ contextWindows: ['m=1'] }), mtimeMs: 1 } })
     const file = newConfigFile()

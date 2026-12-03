@@ -229,7 +229,8 @@ them as `provider.only`. Set it in the settings screen or in the
   through.
 - **A missing file means no filter.** Deleting the config file removes the
   filter it held: `openrouter:` requests then go to any host, unless the
-  settings list sets a filter.
+  settings list sets a filter. Missing means the file is not there; a file
+  that cannot be checked (a permission or I/O error) counts as unreadable.
 - `/providers` shows the filter in effect, see
   [The `/providers` command](#the-providers-command).
 

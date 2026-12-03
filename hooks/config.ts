@@ -24,7 +24,8 @@
 // filter is not kept, unlike the lists above), or a field that is not a list
 // or has no valid entry, is `undetermined` (openrouter: requests refused),
 // never `none`. Only an absent field, `[]`, a missing file (deleting the file
-// removes its filter) or no tracked file means no filter. A step whose file
+// removes its filter; a stat failure other than ENOENT is `error`, not
+// missing) or no tracked file means no filter. A step whose file
 // check timed out is `undetermined` too, whatever the last state said
 // (withFileUnchecked).
 //
@@ -228,6 +229,15 @@ function codeOf(err: unknown): string {
   return typeof code === 'string' && /^E[A-Z]+$/.test(code) ? ` (${code})` : ''
 }
 
+// Whether a `$.fs.stat` rejection says the path is missing: the errno code
+// when the error carries one, else the host's message (` failed: ENOENT`
+// last), read without the path so a directory named ENOENT cannot decide.
+function notFound(err: unknown, path: string): boolean {
+  const e = err as { code?: unknown; message?: unknown } | null
+  if (typeof e?.code === 'string') return e.code === 'ENOENT'
+  return typeof e?.message === 'string' && /\bENOENT\b/.test(e.message.split(path).join(''))
+}
+
 function setState(file: ConfigFile, status: ConfigFileStatus, extra: { error?: string; mtimeMs?: number; good?: FileValues | null } = {}): boolean {
   file.status = status
   file.error = extra.error
@@ -240,6 +250,8 @@ function setState(file: ConfigFile, status: ConfigFileStatus, extra: { error?: s
 // Checks the file and re-reads it when its mtimeMs changed (or its state
 // did: appeared, went missing, became unstat-able). Updates `file` in place;
 // true when anything changed. Never rejects: a failure is the `error` state.
+// `missing` is a stat that failed with ENOENT (notFound) on a path `exists`
+// denies; any other stat failure is `error`.
 export async function reloadFileIfChanged($: FileEnv, file: ConfigFile): Promise<boolean> {
   try {
     if (!file.resolved) {
@@ -255,11 +267,15 @@ export async function reloadFileIfChanged($: FileEnv, file: ConfigFile): Promise
   try {
     st = await $.fs.stat(path)
   } catch (err) {
+    // Missing only when the stat says so and `exists` agrees: an unreadable
+    // directory or volume (`exists` false too) must stay an error.
     let exists = true
-    try {
-      exists = await $.fs.exists(path)
-    } catch {
-      exists = true
+    if (notFound(err, path)) {
+      try {
+        exists = await $.fs.exists(path)
+      } catch {
+        exists = true
+      }
     }
     if (!exists) return file.status === 'missing' ? false : setState(file, 'missing', { good: null })
     const error = `cannot stat it${codeOf(err)}`
