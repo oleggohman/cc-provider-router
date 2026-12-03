@@ -136,6 +136,50 @@ describe('anthropic adapter', () => {
     expect(r.error.text).toContain('[provider-router] anthropic error')
     expect(r.error.text).toContain('unreadable reply')
   })
+
+  test('a 200 carrying an error body: its message is the error, the key redacted, on every row', async () => {
+    const rows = [
+      [ANTHROPIC_ROWS.anthropic, KEY],
+      [ANTHROPIC_ROWS.zai, ZKEY],
+      [ANTHROPIC_ROWS.openrouter, OKEY],
+    ] as const
+    for (const [row, key] of rows) {
+      const p = provider([{ status: 200, text: JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: `Provider returned error for ${key}` } }) }])
+      const r = await complete(p.fetch, REQ, row, key, [key])
+      expect(r.ok).toBe(false)
+      if (r.ok) continue
+      expect(r.error.text.startsWith(`[provider-router] ${row.label} error: the provider answered an error (status 200): Provider returned error for `)).toBe(true)
+      expect(r.error.text).not.toContain('unreadable reply')
+      expect(r.error.text).not.toContain(key)
+      expect(r.error.text).toContain('[redacted]')
+      expect(r.error.stopReason).toBe('refusal')
+    }
+  })
+
+  test('a 200 error body about the context length stops with model_context_window_exceeded; a long message is capped', async () => {
+    const p = provider([
+      { status: 200, text: JSON.stringify({ error: { code: 400, message: 'This endpoint\'s maximum context length is 200000 tokens' } }) },
+      { status: 200, text: JSON.stringify({ error: { message: 'x'.repeat(2000) } }) },
+    ])
+    const a = await complete(p.fetch, REQ, ANTHROPIC_ROWS.openrouter, OKEY, [OKEY])
+    const b = await complete(p.fetch, REQ, ANTHROPIC_ROWS.openrouter, OKEY, [OKEY])
+    expect(!a.ok && a.error.stopReason).toBe('model_context_window_exceeded')
+    expect(!b.ok && b.error.text.length <= 503).toBe(true)
+  })
+
+  test('a 200 with an error field that carries no message, or with content beside it, is read as before', async () => {
+    const p = provider([
+      { status: 200, text: JSON.stringify({ error: { code: 500 } }) },
+      { status: 200, text: JSON.stringify({ error: { message: '  ' } }) },
+      { status: 200, text: JSON.stringify({ error: null, content: [{ type: 'text', text: 'fine' }], stop_reason: 'end_turn' }) },
+    ])
+    const a = await complete(p.fetch, REQ, ANTHROPIC_ROWS.anthropic, KEY, [KEY])
+    const b = await complete(p.fetch, REQ, ANTHROPIC_ROWS.anthropic, KEY, [KEY])
+    const c = await complete(p.fetch, REQ, ANTHROPIC_ROWS.anthropic, KEY, [KEY])
+    expect(!a.ok && a.error.text).toContain('unreadable reply')
+    expect(!b.ok && b.error.text).toContain('unreadable reply')
+    expect(c.ok && c.reply.content).toEqual([{ type: 'text', text: 'fine' }])
+  })
 })
 
 describe('parseMessage', () => {

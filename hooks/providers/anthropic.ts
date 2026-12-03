@@ -94,6 +94,20 @@ export async function complete(fetch: Fetch, req: ProviderRequest, row: Anthropi
   const res = await fetch(`${row.baseUrl}/v1/messages`, { method: 'POST', headers, body: JSON.stringify(body) })
   if (!res.ok) return { ok: false, error: providerError(row.label, res.status, res.text, secrets) }
   const reply = parseMessage(res.text, req.model)
-  if (!reply) return { ok: false, error: localError(row.label, `unreadable reply (status ${res.status}, not a Messages API message)`, secrets) }
-  return { ok: true, reply }
+  if (reply) return { ok: true, reply }
+  const message = errorBodyMessage(res.text)
+  if (message) return { ok: false, error: localError(row.label, `the provider answered an error (status ${res.status}): ${message}`, secrets) }
+  return { ok: false, error: localError(row.label, `unreadable reply (status ${res.status}, not a Messages API message)`, secrets) }
+}
+
+// The message of an error body sent with a success status
+// (`{"type":"error","error":{"message":...}}`, as a gateway relays an
+// upstream failure), or undefined. Only for a body that is not a message.
+function errorBodyMessage(text: string): string | undefined {
+  try {
+    const m = JSON.parse(text)?.error?.message
+    return typeof m === 'string' && m.trim() ? m.trim() : undefined
+  } catch {
+    return undefined
+  }
 }
