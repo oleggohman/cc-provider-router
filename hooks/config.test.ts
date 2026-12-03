@@ -631,13 +631,13 @@ describe('openrouterProviders filter', () => {
   })
 
   test('fail closed: file unread and no option', () => {
-    const cfg = buildConfig({ keys: {}, customKeys: new Map(), warnings: [] }, EMPTY, newConfigFile())
+    const cfg = buildConfig({ keys: {}, customKeys: new Map(), rawKeys: [], warnings: [] }, EMPTY, newConfigFile())
     undetermined(cfg)
     expect((cfg.openrouterFilter as any).reason).toContain('not read yet')
   })
 
   test('an option decides even while the file is unread', () => {
-    const cfg = buildConfig({ keys: {}, customKeys: new Map(), warnings: [] }, { ...EMPTY, openrouterProviders: ['openai'] }, newConfigFile())
+    const cfg = buildConfig({ keys: {}, customKeys: new Map(), rawKeys: [], warnings: [] }, { ...EMPTY, openrouterProviders: ['openai'] }, newConfigFile())
     expect(cfg.openrouterFilter).toEqual(only('openai'))
   })
 
@@ -691,7 +691,7 @@ describe('openrouterProviders filter', () => {
   })
 
   test('fail closed: a file check that did not finish is undetermined unless a non-empty option decides', async () => {
-    const env = { keys: {}, customKeys: new Map(), warnings: [] }
+    const env = { keys: {}, customKeys: new Map(), rawKeys: [], warnings: [] }
     const timedOut = { kind: 'undetermined', reason: 'config file check timed out' }
     // Whatever the last state said: loaded without the field, loaded with one, missing.
     for (const text of [json({ contextWindows: [] }), json({ openrouterProviders: ['openai'] }), undefined]) {
@@ -748,6 +748,32 @@ describe('openrouterProviders filter', () => {
     const fromFile = await loadConfig(f.$, EMPTY, file)
     expect(fromFile.openrouterFilter).toEqual(only('x-ai'))
     expect(JSON.stringify([fromFile.warnings, fromFile.openrouterFilter]).toLowerCase().includes(OR.toLowerCase())).toBe(false)
+  })
+
+  test('an entry equal to a key that is not in use is dropped too: an env key shadowed by a /config key, a skipped ROUTER_CUSTOM_API_KEYS entry', async () => {
+    const SHADOWED = 'ENVKEYfake-shadowed.01'
+    const BADNAME = 'gwkeyfake-badname.02'
+    const BARE = 'GWKEYfake-bare.03'
+    const REPLACED = 'gwkeyfake-replaced.04'
+    const $ = fakeEnv({ OPENROUTER_API_KEY: SHADOWED, ROUTER_CUSTOM_API_KEYS: `bad name=${BADNAME}, ${BARE} ,gw=${REPLACED},gw=gwkeyfake-inuse.05` })
+    const options = { ...EMPTY, openrouterApiKey: 'ORKEYfake-inuse.00' }
+    const env = await loadEnv($, options)
+    expect(env.keys.openrouter).toBe('ORKEYfake-inuse.00')
+    expect([...env.customKeys]).toEqual([['gw', 'gwkeyfake-inuse.05']])
+    const pasted = [SHADOWED.toLowerCase(), ` ${BADNAME.toUpperCase()} `, BARE, REPLACED]
+    const cfg = await loadConfig($, { ...options, openrouterProviders: [...pasted, 'openai'] })
+    expect(cfg.openrouterFilter).toEqual(only('openai'))
+    expect(cfg.warnings.filter(w => w.includes('openrouterProviders'))).toEqual([1, 2, 3, 4].map(i => `openrouterProviders entry ${i} skipped: it is a configured API key, not a provider slug`))
+    // Nothing left but such keys: undetermined, never none.
+    undetermined(await loadConfig($, { ...options, openrouterProviders: pasted }))
+    // The file's list goes through the same check.
+    const f = fakeFs({ HOME, OPENROUTER_API_KEY: SHADOWED, ROUTER_CUSTOM_API_KEYS: `bad name=${BADNAME}` }, { [PATH]: { text: json({ openrouterProviders: [SHADOWED.toLowerCase(), BADNAME, 'x-ai'] }), mtimeMs: 1 } })
+    const file = newConfigFile()
+    await reloadFileIfChanged(f.$, file)
+    const fromFile = await loadConfig(f.$, options, file)
+    expect(fromFile.openrouterFilter).toEqual(only('x-ai'))
+    const shown = JSON.stringify([cfg.warnings, cfg.openrouterFilter, fromFile.warnings, fromFile.openrouterFilter]).toLowerCase()
+    for (const k of [SHADOWED, BADNAME, BARE, REPLACED]) expect(shown.includes(k.toLowerCase())).toBe(false)
   })
 
   test('a slug is at most 64 characters', async () => {

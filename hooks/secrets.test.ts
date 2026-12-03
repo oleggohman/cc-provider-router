@@ -147,6 +147,24 @@ describe('no key value in any output', () => {
     expect(refused.bodies.length).toBe(0)
     cleanAnyCase('filter option, keys only', [onlyKeys.warnings, onlyKeys.openrouterFilter, statusText(onlyKeys, shadowStats()), refused.target])
 
+    // Keys that are read but not in use: an env key shadowed by a /config
+    // key field, and the value of a skipped ROUTER_CUSTOM_API_KEYS entry.
+    const unusedEnv = { env: { get: async (n: string) => ({ OPENROUTER_API_KEY: KEYS.anthropic, ROUTER_CUSTOM_API_KEYS: `bad name=${KEYS.gw},${KEYS.zai}` })[n] } }
+    const unusedOptions = { openrouterApiKey: KEYS.openrouter }
+    const unusedPasted = [KEYS.anthropic.toLowerCase(), ` ${KEYS.gw.toUpperCase()} `, KEYS.zai]
+    const unused = await loadConfig(unusedEnv, { ...unusedOptions, openrouterProviders: [...unusedPasted, 'openai'] })
+    expect(unused.openrouterFilter).toEqual({ kind: 'only', slugs: ['openai'] })
+    const unusedOut = await sent(unused)
+    expect(unusedOut.bodies.length).toBe(1)
+    expect(JSON.parse(unusedOut.bodies[0]).provider).toEqual({ only: ['openai'] })
+    cleanAnyCase('filter option, keys not in use', [unused.warnings, unused.openrouterFilter, statusText(unused, shadowStats()), unusedOut.bodies])
+    const unusedOnly = await loadConfig(unusedEnv, { ...unusedOptions, openrouterProviders: unusedPasted })
+    expect(unusedOnly.openrouterFilter.kind).toBe('undetermined')
+    const unusedRefused = await sent(unusedOnly)
+    expect(unusedRefused.target.ok).toBe(false)
+    expect(unusedRefused.bodies.length).toBe(0)
+    cleanAnyCase('filter option, only keys not in use', [unusedOnly.warnings, unusedOnly.openrouterFilter, statusText(unusedOnly, shadowStats()), unusedRefused.target])
+
     // The config file's list goes through the same check.
     const text = JSON.stringify({ openrouterProviders: [...pasted, 'x-ai'] })
     const $ = {

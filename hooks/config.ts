@@ -339,7 +339,10 @@ export function classifierOn(options: Options, file?: ConfigFile): boolean {
 // Options + env, and the merge.
 
 // The part read from env (and the key options) once per module load.
-export type EnvPart = { keys: Config['keys']; customKeys: Map<string, string>; warnings: string[] }
+// `rawKeys`: every key value read, also one not in use (an env key shadowed by
+// a /config key field, a ROUTER_CUSTOM_API_KEYS entry skipped or replaced);
+// only for the openrouterProviders equality check, never shown.
+export type EnvPart = { keys: Config['keys']; customKeys: Map<string, string>; rawKeys: string[]; warnings: string[] }
 
 export async function loadEnv($: Env, options: Options): Promise<EnvPart> {
   const warnings: string[] = []
@@ -352,9 +355,11 @@ export async function loadEnv($: Env, options: Options): Promise<EnvPart> {
     openrouter: await $.env.get('OPENROUTER_API_KEY'),
   }
   const keys: Config['keys'] = {}
+  const seen: string[] = []
   for (const p of Object.keys(KEY_SOURCES) as KeyedProvider[]) {
     const v = str(options[KEY_SOURCES[p].field]) || str(envKeys[p])
     if (v) keys[p] = v
+    seen.push(str(options[KEY_SOURCES[p].field]), str(envKeys[p]))
   }
 
   // Custom endpoint keys: one env variable `name=key,name2=key2`
@@ -364,6 +369,8 @@ export async function loadEnv($: Env, options: Options): Promise<EnvPart> {
   if (rawKeys) {
     rawKeys.split(',').forEach((part, i) => {
       if (!part.trim()) return
+      // The text after the first `=`, or all of it: a skipped entry's key too.
+      seen.push(part.slice(part.indexOf('=') + 1).trim())
       const { name, value: key } = splitPair(part, 'first')
       if (!NAME_RE.test(name) || !key) {
         warnings.push(`ROUTER_CUSTOM_API_KEYS entry ${i + 1} skipped: expected name=key`)
@@ -372,7 +379,7 @@ export async function loadEnv($: Env, options: Options): Promise<EnvPart> {
       customKeys.set(name, key)
     })
   }
-  return { keys, customKeys, warnings }
+  return { keys, customKeys, rawKeys: seen.filter(Boolean), warnings }
 }
 
 // A list option when non-empty, else the file's list; `label` names the
@@ -389,7 +396,7 @@ const SLUG_RE = /^[a-z0-9._/-]{1,64}$/
 
 // The filter entries as slugs: trimmed, lowercased, `zai` as `z-ai`, deduped;
 // an entry that is not a slug (or not a string) is dropped with a warning.
-// `secrets`: every configured key. An entry equal to one in any letter case
+// `secrets`: every key value read (EnvPart.rawKeys). An entry equal to one in any letter case
 // (a key pasted into the list) is dropped with a warning that does not quote
 // it: lowercased, it would pass as a slug, be sent to OpenRouter and shown by
 // /providers, and `redact` (case-sensitive) would miss it.
@@ -420,7 +427,7 @@ export function normalizeProviderSlugs(items: readonly unknown[], label: string,
 // 3. Else a file field that is present: not a list, or non-empty with no valid
 //    entry, is `undetermined`; `[]` is `none`; otherwise `only`.
 // 4. Else `none`.
-// `secrets`: every configured key (see normalizeProviderSlugs).
+// `secrets`: every key value read (see normalizeProviderSlugs).
 export function openrouterFilterOf(options: Options, file: ConfigFile | undefined, warnings: string[], secrets: readonly string[] = []): OpenRouterFilter {
   const opt: unknown = options.openrouterProviders
   if (opt !== undefined && !Array.isArray(opt) && typeof opt !== 'string') {
@@ -492,8 +499,8 @@ export function buildConfig(env: EnvPart, options: Options, file?: ConfigFile): 
   if (!knownSwitch(options.autoModeClassifier)) warnings.push('autoModeClassifier: expected true or false; the classifier is off')
   if (file && file.status !== 'missing' && file.good) warnings.push(...file.good.warnings)
 
-  // Every key, also of a custom endpoint that is not configured (secretsOf lists only those in use).
-  const openrouterFilter = openrouterFilterOf(options, file, warnings, [...Object.values(env.keys), ...env.customKeys.values()])
+  // Every key value read, also those not in use (secretsOf lists only those in use).
+  const openrouterFilter = openrouterFilterOf(options, file, warnings, env.rawKeys)
 
   const cfg: Config = { keys: env.keys, custom, contextWindows, autoModeClassifier: classifierOn(options, file), openrouterFilter, warnings }
   const secrets = secretsOf(cfg)
