@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'claude-code/testing'
-import { ANTHROPIC_ROWS, ANTHROPIC_VERSION, complete, parseMessage } from './anthropic.ts'
+import { ANTHROPIC_ROWS, ANTHROPIC_VERSION, complete, openrouterFields, parseMessage } from './anthropic.ts'
 import { routedStep } from '../register.ts'
 import { SHADOW_MODEL, resetShadow, shadowStats } from '../shadow.ts'
 import { cfg, drain, engine as sharedEngine, provider, sleeper, step, tick, ZERO } from '../../tests/harness.ts'
@@ -9,6 +9,7 @@ import { cfg, drain, engine as sharedEngine, provider, sleeper, step, tick, ZERO
 // network. No live provider is ever called.
 
 const KEY = 'sk-ant-test-KEY-0123456789abcdef'
+const OKEY = 'sk-or-v1-test-key-0123456789abcdefSECRET77'
 const ZKEY = 'zai-test-key-abcdef0123456789.XYZsecret99'
 
 const REQ = {
@@ -204,6 +205,58 @@ describe('anthropic row: effort', () => {
       await complete(p.fetch, REQ, ANTHROPIC_ROWS.anthropic, KEY, [KEY], effort)
       expect(JSON.parse(p.calls[0]!.init.body)).toEqual(REQ)
     }
+  })
+})
+
+describe('openrouterFields', () => {
+  test('non-empty only gives provider.only; empty gives no provider', () => {
+    expect(openrouterFields('z-ai/glm-4.6', ['z-ai', 'openai'], 'high').provider).toEqual({ only: ['z-ai', 'openai'] })
+    expect('provider' in openrouterFields('z-ai/glm-4.6', [], 'high')).toBe(false)
+  })
+
+  test('a non-anthropic model sends output_config.effort for known levels only', () => {
+    expect(openrouterFields('z-ai/glm-4.6', [], 'high')).toEqual({ output_config: { effort: 'high' } })
+    for (const effort of [undefined, 3, 0, '', 'ultra', 'HIGH']) {
+      expect(openrouterFields('z-ai/glm-4.6', [], effort)).toEqual({})
+    }
+  })
+
+  test('an anthropic/ model disables thinking and sends no output_config', () => {
+    expect(openrouterFields('anthropic/claude-sonnet-4.5', ['anthropic'], 'max')).toEqual({ provider: { only: ['anthropic'] }, thinking: { type: 'disabled' } })
+  })
+})
+
+describe('openrouter row', () => {
+  test('URL, Bearer header; output_config appears exactly once', async () => {
+    const p = provider([{ status: 200, text: OK_TEXT }])
+    const extra = openrouterFields('z-ai/glm-4.6', ['z-ai'], 'high')
+    const r = await complete(p.fetch, { ...REQ, model: 'z-ai/glm-4.6' }, ANTHROPIC_ROWS.openrouter, OKEY, [OKEY], undefined, extra)
+    expect(r.ok).toBe(true)
+    const { url, init } = p.calls[0]!
+    expect(url).toBe('https://openrouter.ai/api/v1/messages')
+    expect(init.headers.authorization).toBe(`Bearer ${OKEY}`)
+    expect(init.headers['x-api-key']).toBeUndefined()
+    expect(init.body.split('output_config').length - 1).toBe(1)
+    expect(JSON.parse(init.body)).toEqual({ ...REQ, model: 'z-ai/glm-4.6', provider: { only: ['z-ai'] }, output_config: { effort: 'high' } })
+  })
+
+  test('the row has no effort flag: the generic effort path sends nothing', async () => {
+    const p = provider([{ status: 200, text: OK_TEXT }])
+    await complete(p.fetch, REQ, ANTHROPIC_ROWS.openrouter, OKEY, [OKEY], 'high')
+    expect(JSON.parse(p.calls[0]!.init.body)).toEqual(REQ)
+  })
+
+  test('429: provider error, the key redacted', async () => {
+    const p = provider([{ status: 429, text: JSON.stringify({ error: { message: `rate limited for ${OKEY}` } }) }])
+    const r = await complete(p.fetch, REQ, ANTHROPIC_ROWS.openrouter, OKEY, [OKEY])
+    expect(!r.ok && r.error.text.startsWith('[provider-router] openrouter error 429')).toBe(true)
+    expect(!r.ok && r.error.text.includes('SECRET77')).toBe(false)
+  })
+
+  test('without extra the zai row behaves as before', async () => {
+    const p = provider([{ status: 200, text: OK_TEXT }])
+    await complete(p.fetch, REQ, ANTHROPIC_ROWS.zai, ZKEY, [ZKEY], 'low')
+    expect(JSON.parse(p.calls[0]!.init.body)).toEqual({ ...REQ, output_config: { effort: 'low' } })
   })
 })
 

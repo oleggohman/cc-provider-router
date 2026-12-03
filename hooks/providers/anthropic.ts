@@ -1,5 +1,7 @@
 // Adapter for Anthropic-compatible Messages APIs: the Claude Platform
-// (`anthropic:`, `x-api-key`) and Z.ai (`zai:`, `Authorization: Bearer`).
+// (`anthropic:`, `x-api-key`), Z.ai (`zai:`, `Authorization: Bearer`) and
+// OpenRouter (`openrouter:`, Bearer; its provider filter and effort fields
+// come from `openrouterFields`, passed to `complete` as `extra`).
 // No format translation: the built request is sent as is (non-streaming),
 // only the base URL and the auth header differ per provider row. A further
 // Anthropic-compatible service is one more row.
@@ -20,6 +22,8 @@ export type AnthropicRow = { label: string; baseUrl: string; auth: 'x-api-key' |
 export const ANTHROPIC_ROWS = {
   anthropic: { label: 'anthropic', baseUrl: 'https://api.anthropic.com', auth: 'x-api-key' },
   zai: { label: 'zai', baseUrl: 'https://api.z.ai/api/anthropic', auth: 'bearer', effort: true },
+  // No `effort` flag: `openrouterFields` decides per model (via `extra`).
+  openrouter: { label: 'openrouter', baseUrl: 'https://openrouter.ai/api', auth: 'bearer' },
 } as const satisfies Record<string, AnthropicRow>
 
 // Effort levels sent as is; Z.ai maps them onto its own (GLM-5.4 / 5.3:
@@ -67,11 +71,25 @@ export function authHeader(auth: AnthropicRow['auth'], key: string): Record<stri
   return auth === 'bearer' ? { authorization: `Bearer ${key}` } : { 'x-api-key': key }
 }
 
+// The OpenRouter-specific body fields: `provider.only` when a host filter is
+// set; for `anthropic/*` models thinking is disabled (they may reason by
+// default) and no effort is sent; any other model gets `output_config.effort`
+// for a known level only.
+export function openrouterFields(model: string, only: readonly string[], effort?: string | number): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  if (only.length > 0) out.provider = { only: [...only] }
+  if (model.startsWith('anthropic/')) out.thinking = { type: 'disabled' }
+  else if (EFFORTS.has(effort)) out.output_config = { effort }
+  return out
+}
+
 // `secrets`: every configured key, redacted from error text. `effort`: the
-// step's effort, sent only on a row with `effort: true`.
-export async function complete(fetch: Fetch, req: ProviderRequest, row: AnthropicRow, key: string, secrets: readonly string[], effort?: string | number): Promise<AdapterResult> {
+// step's effort, sent only on a row with `effort: true`. `extra`: body fields
+// merged last (see `openrouterFields`).
+export async function complete(fetch: Fetch, req: ProviderRequest, row: AnthropicRow, key: string, secrets: readonly string[], effort?: string | number, extra?: Record<string, unknown>): Promise<AdapterResult> {
   const headers: Record<string, string> = { 'content-type': 'application/json', 'anthropic-version': ANTHROPIC_VERSION, ...authHeader(row.auth, key) }
-  const body = row.effort && EFFORTS.has(effort) ? { ...req, output_config: { effort } } : req
+  const base = row.effort && EFFORTS.has(effort) ? { ...req, output_config: { effort } } : req
+  const body = extra ? { ...base, ...extra } : base
   const res = await fetch(`${row.baseUrl}/v1/messages`, { method: 'POST', headers, body: JSON.stringify(body) })
   if (!res.ok) return { ok: false, error: providerError(row.label, res.status, res.text, secrets) }
   const reply = parseMessage(res.text, req.model)

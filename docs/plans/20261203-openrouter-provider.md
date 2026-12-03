@@ -157,10 +157,10 @@
 **Files:**
 - Modify: `hooks/providers/anthropic.ts`, `hooks/providers/anthropic.test.ts`
 
-- [ ] write failing tests for `openrouterFields`: non-empty `only` → `provider.only`; empty → no `provider`; `z-ai/glm-4.6` + `high` → `output_config.effort: 'high'`; unknown string or number effort → no `output_config`; `anthropic/claude-sonnet-4.5` + `max` → `thinking: {type:'disabled'}`, no `output_config`
-- [ ] write failing tests for `complete` with the openrouter row, an injected `fetch` and `extra`: URL `https://openrouter.ai/api/v1/messages`, header `authorization: Bearer <fake>`, `output_config` appears exactly once in the body; a 429 maps to the provider error with the key redacted; without `extra` the zai row behaves as before
-- [ ] add the `openrouter` row (no `effort` flag), `openrouterFields`, and the optional `extra` argument to `complete` (merged last); update the file header comment
-- [ ] run `npm test`, `npm run typecheck`, `npm run validate` - must pass before Task 4
+- [x] write failing tests for `openrouterFields`: non-empty `only` → `provider.only`; empty → no `provider`; `z-ai/glm-4.6` + `high` → `output_config.effort: 'high'`; unknown string or number effort → no `output_config`; `anthropic/claude-sonnet-4.5` + `max` → `thinking: {type:'disabled'}`, no `output_config`
+- [x] write failing tests for `complete` with the openrouter row, an injected `fetch` and `extra`: URL `https://openrouter.ai/api/v1/messages`, header `authorization: Bearer <fake>`, `output_config` appears exactly once in the body; a 429 maps to the provider error with the key redacted; without `extra` the zai row behaves as before
+- [x] add the `openrouter` row (no `effort` flag), `openrouterFields`, and the optional `extra` argument to `complete` (merged last); update the file header comment
+- [x] run `npm test`, `npm run typecheck`, `npm run validate` - must pass before Task 4
 
 ### Task 4: Dispatch `openrouter:` routes in `providerSend`
 
