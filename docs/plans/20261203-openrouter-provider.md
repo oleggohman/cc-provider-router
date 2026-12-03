@@ -202,11 +202,11 @@
 - [x] run `npm test` - must pass before Task 8
 
 ### Task 8: Verify acceptance criteria
-- [ ] verify all Overview requirements: prefix, key, filter in `/config` and file, fail-closed cases, effort, thinking rule, limits, `/providers`
-- [ ] verify edge cases: empty filter, invalid slug, `openrouter:` malformed, missing key, `:free` suffix
-- [ ] run full test suite: `npm test`, then `npm run typecheck`, then `npm run validate`
-- [ ] run `scripts/automode-check.sh` (mock provider) to confirm the shadow rules still hold
-- [ ] run `python3 scripts/probes/check-predicate.py --selftest`
+- [x] verify all Overview requirements: prefix, key, filter in `/config` and file, fail-closed cases, effort, thinking rule, limits, `/providers`
+- [x] verify edge cases: empty filter, invalid slug, `openrouter:` malformed, missing key, `:free` suffix
+- [x] run full test suite: `npm test`, then `npm run typecheck`, then `npm run validate` (npm test: 708 pass, 0 fail; curl-integration passes outside the sandbox; its ps-based argv check fails only inside it, where ps is EPERM)
+- [x] run `scripts/automode-check.sh` (mock provider) to confirm the shadow rules still hold
+- [x] run `python3 scripts/probes/check-predicate.py --selftest`
 
 ### Task 9: [Final] Update documentation
 - [ ] README: keys table; an OpenRouter section (id form, filter with examples, slug notes, `zai` → `z-ai`, fail-closed behaviour (it applies even with no filter set: while the config file is unread or broken with no earlier good version, `openrouter:` requests are refused), the anthropic/* thinking rule); effort table (README ~381); thinking/effort bullets (~484-503); architecture diagram (~633); live-status table (~661-666, "unit-tested only"); `SMOKE_ONLY` row (~709); limits table
