@@ -132,6 +132,47 @@ describe('xai row', () => {
   })
 })
 
+describe('openrouter row', () => {
+  const OR = 'or-test-key-FFFF6666'
+
+  test('/providers status line: base URL and key yes/no, with the key names when unset', () => {
+    const withKey = statusText(cfg({ openrouter: OR }), STATS)
+    expect(withKey).toMatch(/openrouter\s+https:\/\/openrouter\.ai\/api\s+key: yes/)
+    expect(withKey).not.toContain(OR)
+    const noKey = statusText(cfg({}), STATS)
+    expect(noKey).toMatch(/openrouter\s+https:\/\/openrouter\.ai\/api\s+key: no \(set OPENROUTER_API_KEY or \/config openrouterApiKey\)/)
+  })
+
+  test('the filter line: only, none, undetermined', () => {
+    const only = statusText(cfg({ openrouter: OR }, { openrouterFilter: { kind: 'only', slugs: ['z-ai', 'deepinfra'] } }), STATS)
+    expect(only).toContain('openrouter filter: only z-ai, deepinfra')
+    const none = statusText(cfg({}), STATS)
+    expect(none).toContain('openrouter filter: none (no provider restriction)')
+    const bad = statusText(cfg({}, { openrouterFilter: { kind: 'undetermined', reason: 'the config file is not read yet' } }), STATS)
+    expect(bad).toContain('openrouter filter: undetermined (the config file is not read yet); openrouter: requests are refused')
+    for (const t of [only, none, bad]) expect(t).not.toContain(OR)
+  })
+
+  test('models: GET <base>/v1/models with the bearer key, ids listed as openrouter:<id>', async () => {
+    const p = provider([{ status: 200, text: openaiList(['z-ai/glm-4.6', 'anthropic/claude-sonnet-4.5']) }])
+    const t = await listModels(p.fetch, cfg({ openrouter: OR }), sleeper().sleep)
+    expect(p.calls.map(c => c.url)).toEqual(['https://openrouter.ai/api/v1/models?limit=1000'])
+    expect(p.calls[0]!.init.method).toBe('GET')
+    expect(p.calls[0]!.init.headers.authorization).toBe(`Bearer ${OR}`)
+    expect(p.calls[0]!.init.headers['x-api-key']).toBeUndefined()
+    expect(t).toContain('openrouter: 2 models')
+    expect(t).toContain('openrouter:z-ai/glm-4.6')
+    expect(t).not.toContain(OR)
+  })
+
+  test('models: an unkeyed openrouter row is skipped with no call', async () => {
+    const p = provider([{ status: 200, text: openaiList(['gpt-5']) }])
+    const t = await listModels(p.fetch, cfg({ openai: OA }), sleeper().sleep)
+    expect(p.calls.some(c => c.url.includes('openrouter'))).toBe(false)
+    expect(t).toContain('openrouter: skipped (no key)')
+  })
+})
+
 describe('providersCommand', () => {
   test('without args: status only, no network', async () => {
     const p = provider([{ status: 500, text: '' }])

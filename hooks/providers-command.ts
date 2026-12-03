@@ -37,6 +37,7 @@ function rows(cfg: Config): Row[] {
     { label: 'openai', baseUrl: OPENAI_BASE, key: cfg.keys.openai, keyed: 'openai' },
     { label: 'zai', baseUrl: ANTHROPIC_ROWS.zai.baseUrl, key: cfg.keys.zai, keyed: 'zai', anthropic: ANTHROPIC_ROWS.zai },
     { label: 'xai', baseUrl: XAI_BASE, key: cfg.keys.xai, keyed: 'xai' },
+    { label: 'openrouter', baseUrl: ANTHROPIC_ROWS.openrouter.baseUrl, key: cfg.keys.openrouter, keyed: 'openrouter', anthropic: ANTHROPIC_ROWS.openrouter },
   ]
   for (const [name, ep] of cfg.custom) out.push({ label: customLabel(name), baseUrl: ep.url, key: ep.key })
   return out
@@ -58,6 +59,14 @@ function configFileLine(f: ConfigFileView): string {
   return `config file: ${path} (${state})`
 }
 
+// The openrouterProviders filter as shown (config.ts: `undetermined` refuses
+// every openrouter: request).
+function filterLine(f: Config['openrouterFilter']): string {
+  if (f.kind === 'only') return `openrouter filter: only ${f.slugs.join(', ')}`
+  if (f.kind === 'none') return 'openrouter filter: none (no provider restriction)'
+  return `openrouter filter: undetermined (${f.reason}); openrouter: requests are refused`
+}
+
 // `transport`: the provider transport this module load uses (transport.ts),
 // when known.
 export function statusText(cfg: Config, stats: ShadowCounters, transport?: TransportKind): string {
@@ -69,6 +78,7 @@ export function statusText(cfg: Config, stats: ShadowCounters, transport?: Trans
     lines.push(`  ${r.label.padEnd(width)}  ${shownUrl(r.baseUrl)}  key: ${key}`)
   }
   if (cfg.custom.size === 0) lines.push('  custom: none (add name=url to the /config field customEndpoints)')
+  lines.push(filterLine(cfg.openrouterFilter))
   if (transport) lines.push(transportLine(transport))
   if (cfg.file) lines.push(configFileLine(cfg.file))
   lines.push(`autoModeClassifier: ${cfg.autoModeClassifier ? 'on' : 'off (auto mode refuses its classifier requests once a routed step ran, or before any step)'}`)

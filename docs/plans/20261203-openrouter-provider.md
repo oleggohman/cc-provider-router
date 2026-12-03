@@ -187,10 +187,10 @@
 **Files:**
 - Modify: `hooks/providers-command.ts`, `hooks/providers-command.test.ts`
 
-- [ ] write failing tests: an `openrouter` row with `https://openrouter.ai/api` and key yes / no (hint `OPENROUTER_API_KEY or /config openrouterApiKey`); the filter line for each of `only`, `none`, `undetermined`; the key never appears
-- [ ] write a failing test: `/providers models` lists openrouter models from `{ data: [{ id }] }` via the injected list fetch with the Bearer header
-- [ ] add the row to `rows()` (`anthropic: ANTHROPIC_ROWS.openrouter`) and the filter line to `statusText`
-- [ ] run `npm test`, `npm run typecheck`, `npm run validate` - must pass before Task 7
+- [x] write failing tests: an `openrouter` row with `https://openrouter.ai/api` and key yes / no (hint `OPENROUTER_API_KEY or /config openrouterApiKey`); the filter line for each of `only`, `none`, `undetermined`; the key never appears
+- [x] write a failing test: `/providers models` lists openrouter models from `{ data: [{ id }] }` via the injected list fetch with the Bearer header
+- [x] add the row to `rows()` (`anthropic: ANTHROPIC_ROWS.openrouter`) and the filter line to `statusText`
+- [x] run `npm test`, `npm run typecheck`, `npm run validate` - must pass before Task 7
 
 ### Task 7: Smoke case for OpenRouter
 
