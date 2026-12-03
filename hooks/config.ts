@@ -3,7 +3,8 @@
 //
 // Sources: `register` options (/config, /plugin configure), env, and the
 // plugin's own JSON file `${CLAUDE_CONFIG_DIR or HOME/.claude}/provider-router.json`
-// (customEndpoints, contextWindows, autoModeClassifier; never keys).
+// (customEndpoints, contextWindows, autoModeClassifier, openrouterProviders;
+// never keys).
 // Options and env are read once per module load (a /config change reloads
 // the module); the env part, keys included, is kept across file re-reads.
 // The file does not reload the module: register.ts re-checks its mtimeMs at a
@@ -17,6 +18,12 @@
 // off. A missing file is options + env only; a bad file keeps the previous
 // good file's values with the classifier off. Key fields in the file are
 // ignored with a warning, unknown fields warn.
+//
+// The openrouterProviders filter fails closed (openrouterFilterOf): an option
+// wins; else a never-read file, or a bad one with no earlier good version,
+// or a field that is not a list or has no valid entry, is `undetermined`
+// (openrouter: requests refused), never `none`. Only an absent field, `[]`,
+// a missing file or no tracked file means no filter.
 //
 // Key values never appear in warnings or messages; file errors never quote
 // the file's text.
@@ -32,12 +39,20 @@ export type CustomEndpoint = { url: string; key: string | undefined }
 // What /providers shows of the config file.
 export type ConfigFileView = { path: string | undefined; status: ConfigFileStatus; error?: string }
 
+export type OpenRouterFilter =
+  | { kind: 'none' }
+  | { kind: 'only'; slugs: string[] }
+  // Configured but not determinable: openrouter: requests are refused.
+  | { kind: 'undetermined'; reason: string }
+
 export type Config = {
   keys: Partial<Record<KeyedProvider, string>>
   custom: Map<string, CustomEndpoint>
   contextWindows: Map<string, number>
   // Let the engine's auto-mode classifier requests through (shadow.ts).
   autoModeClassifier: boolean
+  // The hosting-provider filter of openrouter: requests; see openrouterFilterOf.
+  openrouterFilter: OpenRouterFilter
   warnings: string[]
   // The config file, when one is tracked (register.ts always tracks it).
   file?: ConfigFileView
@@ -120,14 +135,14 @@ export const CONFIG_FILE_MAX_BYTES = 4 * 1024 * 1024
 export const CONFIG_FILE_TIMEOUT_MS = 1000
 
 const FILE_LABEL = CONFIG_FILE_NAME
-const FILE_FIELDS = new Set(['customEndpoints', 'contextWindows', 'autoModeClassifier'])
+const FILE_FIELDS = new Set(['customEndpoints', 'contextWindows', 'autoModeClassifier', 'openrouterProviders'])
 const KEY_FIELDS = new Set(Object.values(KEY_SOURCES).map(s => s.field))
 
 // `unread`: never checked (or every check timed out) this module load.
 export type ConfigFileStatus = 'unread' | 'missing' | 'loaded' | 'error'
 
-// A good file's fields (only the three known ones) and its warnings.
-export type FileValues = { fields: { customEndpoints?: unknown; contextWindows?: unknown; autoModeClassifier?: unknown }; warnings: string[] }
+// A good file's fields (only the known ones) and its warnings.
+export type FileValues = { fields: { customEndpoints?: unknown; contextWindows?: unknown; autoModeClassifier?: unknown; openrouterProviders?: unknown }; warnings: string[] }
 
 // The file's state for one module load. `path` is resolved once; `mtimeMs` is
 // that of the version last checked (good or bad); `good` the last good
@@ -172,6 +187,10 @@ export function parseConfigFile(text: string): { ok: true; values: FileValues } 
     } else if (k === 'autoModeClassifier') {
       fields.autoModeClassifier = v
       if (!knownSwitch(v)) warnings.push(`${FILE_LABEL}: autoModeClassifier: expected true or false; the classifier is off`)
+    } else if (k === 'openrouterProviders') {
+      // Kept raw: a value that is not a list must resolve to `undetermined`.
+      fields.openrouterProviders = v
+      if (!Array.isArray(v)) warnings.push(`${FILE_LABEL}: openrouterProviders: expected a list of strings; openrouter: requests are refused`)
     } else if (!Array.isArray(v)) {
       warnings.push(`${FILE_LABEL}: ${k}: expected a list of strings; ignored`)
     } else {
@@ -345,6 +364,50 @@ function listSource(options: Options, field: 'customEndpoints' | 'contextWindows
   return { items: list(file.good?.fields[field]), label: `${FILE_LABEL} ${field}` }
 }
 
+// A provider slug as OpenRouter writes it (`z-ai`, `deepinfra/fp8`).
+const SLUG_RE = /^[a-z0-9._/-]+$/
+
+// The filter entries as slugs: trimmed, lowercased, `zai` as `z-ai`, deduped;
+// an entry that is not a slug (or not a string) is dropped with a warning.
+export function normalizeProviderSlugs(items: readonly unknown[], label: string, warnings: string[]): string[] {
+  const slugs: string[] = []
+  items.forEach((raw, i) => {
+    let slug = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+    if (slug === 'zai') slug = 'z-ai'
+    if (!SLUG_RE.test(slug)) {
+      warnings.push(`${label} entry ${i + 1} skipped: expected a provider slug like z-ai`)
+      return
+    }
+    if (!slugs.includes(slug)) slugs.push(slug)
+  })
+  return slugs
+}
+
+// The openrouterProviders filter; fails closed (rules in the header).
+// 1. A non-empty option is normalized; no valid entry is `undetermined`.
+// 2. Else a never-read file, or a bad one with no good version, is `undetermined`.
+// 3. Else a file field that is present: not a list, or non-empty with no valid
+//    entry, is `undetermined`; `[]` is `none`; otherwise `only`.
+// 4. Else `none`.
+export function openrouterFilterOf(options: Options, file: ConfigFile | undefined, warnings: string[]): OpenRouterFilter {
+  const opt: unknown = options.openrouterProviders
+  const own = Array.isArray(opt) ? opt : typeof opt === 'string' && opt.trim() ? [opt] : []
+  const resolve = (items: readonly unknown[], label: string, none: string): OpenRouterFilter => {
+    const slugs = normalizeProviderSlugs(items, label, warnings)
+    return slugs.length > 0 ? { kind: 'only', slugs } : { kind: 'undetermined', reason: none }
+  }
+  if (own.length > 0) return resolve(own, 'openrouterProviders', 'every openrouterProviders entry is invalid')
+  if (!file) return { kind: 'none' }
+  if (file.status === 'unread') return { kind: 'undetermined', reason: 'config file not read yet' }
+  if (file.status === 'error' && !file.good) return { kind: 'undetermined', reason: 'config file unreadable' }
+  const fields = file.status === 'missing' ? undefined : file.good?.fields
+  if (!fields || !('openrouterProviders' in fields)) return { kind: 'none' }
+  const raw = fields.openrouterProviders
+  if (!Array.isArray(raw)) return { kind: 'undetermined', reason: `${FILE_LABEL} openrouterProviders is not a list` }
+  if (raw.length === 0) return { kind: 'none' }
+  return resolve(raw, `${FILE_LABEL} openrouterProviders`, `every ${FILE_LABEL} openrouterProviders entry is invalid`)
+}
+
 // The merged config: the env part (kept across file re-reads), the options
 // and, when tracked, the file. Warnings are redacted with the keys.
 export function buildConfig(env: EnvPart, options: Options, file?: ConfigFile): Config {
@@ -383,7 +446,9 @@ export function buildConfig(env: EnvPart, options: Options, file?: ConfigFile): 
   if (!knownSwitch(options.autoModeClassifier)) warnings.push('autoModeClassifier: expected true or false; the classifier is off')
   if (file && file.status !== 'missing' && file.good) warnings.push(...file.good.warnings)
 
-  const cfg: Config = { keys: env.keys, custom, contextWindows, autoModeClassifier: classifierOn(options, file), warnings }
+  const openrouterFilter = openrouterFilterOf(options, file, warnings)
+
+  const cfg: Config = { keys: env.keys, custom, contextWindows, autoModeClassifier: classifierOn(options, file), openrouterFilter, warnings }
   const secrets = secretsOf(cfg)
   cfg.warnings = warnings.map(w => redact(w, secrets))
   if (file) cfg.file = { path: file.path, status: file.status, ...(file.error ? { error: file.error } : {}) }

@@ -144,13 +144,13 @@
 - Modify: `tests/harness.ts` (and any other typed Config literal, e.g. `hooks/errors.test.ts:80`)
 - Modify: `.claude-plugin/plugin.json`
 
-- [ ] write failing tests for normalization: `[' ZAI ', 'openai', 'anthropic', 'openai']` → `only ['z-ai','openai','anthropic']`; one invalid entry among valid ones warns and is dropped
-- [ ] write failing tests for resolution: option wins over file; absent everywhere → `none`; file `missing` → `none`; file `loaded` without the field → `none`; file field `[]` → `none`; file field valid → `only`
-- [ ] write failing tests for the fail-closed cases, each → `undetermined` with a reason: option with every entry invalid; file `unread` (no option); file `error` with no good values; file field not an array (`"zai"`); file field non-empty but every entry invalid; and a bad file after a good one keeps the good values' filter
-- [ ] write failing tests: file field `[1]` (non-string items only) → `undetermined` (rule 3 uses the raw array length, not `list()`'s filtered one); file field `"zai"` is stored raw by `parseConfigFile` (as `autoModeClassifier` is at config.ts:171-173), not dropped, so it resolves to `undetermined`, never `none`
-- [ ] implement `Config.openrouterFilter`, `openrouterFilterOf`, normalization, `FILE_FIELDS` entry, widened `FileValues['fields']` and the cast at :177, file-type warning; set it in `buildConfig`; update the header comment's merge notes; add `openrouterFilter: { kind: 'none' }` to `tests/harness.ts` and other typed Config literals
-- [ ] add `openrouterApiKey` (sensitive) and `openrouterProviders` (string, multiple, default `[]`) to `userConfig` in `.claude-plugin/plugin.json`; add `openrouter:` to its description
-- [ ] run `npm test`, `npm run typecheck`, `npm run validate` - must pass before Task 3
+- [x] write failing tests for normalization: `[' ZAI ', 'openai', 'anthropic', 'openai']` → `only ['z-ai','openai','anthropic']`; one invalid entry among valid ones warns and is dropped
+- [x] write failing tests for resolution: option wins over file; absent everywhere → `none`; file `missing` → `none`; file `loaded` without the field → `none`; file field `[]` → `none`; file field valid → `only`
+- [x] write failing tests for the fail-closed cases, each → `undetermined` with a reason: option with every entry invalid; file `unread` (no option); file `error` with no good values; file field not an array (`"zai"`); file field non-empty but every entry invalid; and a bad file after a good one keeps the good values' filter
+- [x] write failing tests: file field `[1]` (non-string items only) → `undetermined` (rule 3 uses the raw array length, not `list()`'s filtered one); file field `"zai"` is stored raw by `parseConfigFile` (as `autoModeClassifier` is at config.ts:171-173), not dropped, so it resolves to `undetermined`, never `none`
+- [x] implement `Config.openrouterFilter`, `openrouterFilterOf`, normalization, `FILE_FIELDS` entry, widened `FileValues['fields']` and the cast at :177, file-type warning; set it in `buildConfig`; update the header comment's merge notes; add `openrouterFilter: { kind: 'none' }` to `tests/harness.ts` and other typed Config literals
+- [x] add `openrouterApiKey` (sensitive) and `openrouterProviders` (string, multiple, default `[]`) to `userConfig` in `.claude-plugin/plugin.json`; add `openrouter:` to its description
+- [x] run `npm test`, `npm run typecheck`, `npm run validate` - must pass before Task 3
 
 ### Task 3: OpenRouter row and request fields in the Anthropic adapter
 

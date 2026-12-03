@@ -145,7 +145,7 @@ export async function drain(g: AsyncGenerator<any, any> | AsyncIterable<any>) {
 }
 
 export function cfg(keys: Record<string, string>, over: any = {}): any {
-  return { keys, custom: new Map(), contextWindows: new Map(), autoModeClassifier: true, warnings: [], ...over }
+  return { keys, custom: new Map(), contextWindows: new Map(), autoModeClassifier: true, openrouterFilter: { kind: 'none' }, warnings: [], ...over }
 }
 
 export const step = (model: string, over: any = {}) => ({ turnId: 't1', index: 0, model, messageCount: 3, effort: 'high', ...over })

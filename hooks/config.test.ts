@@ -8,6 +8,7 @@ import {
   loadEnv,
   missingKeyMessage,
   newConfigFile,
+  parseConfigFile,
   refreshWithin,
   reloadFileIfChanged,
   secretsOf,
@@ -495,5 +496,120 @@ describe('missingKeyMessage', () => {
     expect(missingKeyMessage('xai')).toContain('xaiApiKey')
     expect(missingKeyMessage('openrouter')).toContain('OPENROUTER_API_KEY')
     expect(missingKeyMessage('openrouter')).toContain('openrouterApiKey')
+  })
+})
+
+describe('openrouterProviders filter', () => {
+  const only = (...slugs: string[]) => ({ kind: 'only', slugs })
+  const undetermined = (cfg: any) => {
+    expect(cfg.openrouterFilter.kind).toBe('undetermined')
+    expect(cfg.openrouterFilter.reason.length).toBeGreaterThan(0)
+  }
+
+  test('normalizes: trim, lowercase, zai -> z-ai, dedupe', async () => {
+    const { cfg } = await fileConfig(undefined, { ...EMPTY, openrouterProviders: [' ZAI ', 'openai', 'anthropic', 'openai'] })
+    expect(cfg.openrouterFilter).toEqual(only('z-ai', 'openai', 'anthropic'))
+    expect(cfg.warnings).toEqual([])
+  })
+
+  test('an invalid entry among valid ones is dropped with a warning', async () => {
+    const { cfg } = await fileConfig(undefined, { ...EMPTY, openrouterProviders: ['openai', 'bad slug!', 'x-ai'] })
+    expect(cfg.openrouterFilter).toEqual(only('openai', 'x-ai'))
+    expect(cfg.warnings).toEqual(['openrouterProviders entry 2 skipped: expected a provider slug like z-ai'])
+  })
+
+  test('slugs with variants and dots are kept', async () => {
+    const { cfg } = await fileConfig(undefined, { ...EMPTY, openrouterProviders: ['deepinfra/fp8', 'google-vertex', 'a.b-c'] })
+    expect(cfg.openrouterFilter).toEqual(only('deepinfra/fp8', 'google-vertex', 'a.b-c'))
+  })
+
+  test('the option wins over the file', async () => {
+    const { cfg } = await fileConfig(json({ openrouterProviders: ['openai'] }), { ...EMPTY, openrouterProviders: ['zai'] })
+    expect(cfg.openrouterFilter).toEqual(only('z-ai'))
+  })
+
+  test('none: absent everywhere, file missing, file without the field, file []', async () => {
+    expect((await fileConfig(undefined, EMPTY)).cfg.openrouterFilter).toEqual({ kind: 'none' })
+    expect((await fileConfig(undefined, { ...EMPTY, openrouterProviders: [] })).cfg.openrouterFilter).toEqual({ kind: 'none' })
+    expect((await fileConfig(json({ contextWindows: [] }), EMPTY)).cfg.openrouterFilter).toEqual({ kind: 'none' })
+    expect((await fileConfig(json({ openrouterProviders: [] }), EMPTY)).cfg.openrouterFilter).toEqual({ kind: 'none' })
+  })
+
+  test('no file tracked: none', async () => {
+    const cfg = await loadConfig(fakeEnv({}), EMPTY)
+    expect(cfg.openrouterFilter).toEqual({ kind: 'none' })
+  })
+
+  test('a valid file field gives only', async () => {
+    const { cfg } = await fileConfig(json({ openrouterProviders: ['zai', 'OpenAI'] }), EMPTY)
+    expect(cfg.openrouterFilter).toEqual(only('z-ai', 'openai'))
+    expect(cfg.warnings).toEqual([])
+  })
+
+  test('file entry warnings name the file', async () => {
+    const { cfg } = await fileConfig(json({ openrouterProviders: ['openai', 'No Good'] }), EMPTY)
+    expect(cfg.openrouterFilter).toEqual(only('openai'))
+    expect(cfg.warnings).toEqual(['provider-router.json openrouterProviders entry 2 skipped: expected a provider slug like z-ai'])
+  })
+
+  test('fail closed: every option entry invalid', async () => {
+    const { cfg } = await fileConfig(undefined, { ...EMPTY, openrouterProviders: ['!!', 'a b'] })
+    undetermined(cfg)
+    expect((cfg.openrouterFilter as any).reason).toContain('openrouterProviders')
+  })
+
+  test('fail closed: non-string option items are invalid, never none', async () => {
+    const { cfg } = await fileConfig(undefined, { ...EMPTY, openrouterProviders: [1] as any })
+    undetermined(cfg)
+  })
+
+  test('fail closed: file unread and no option', () => {
+    const cfg = buildConfig({ keys: {}, customKeys: new Map(), warnings: [] }, EMPTY, newConfigFile())
+    undetermined(cfg)
+    expect((cfg.openrouterFilter as any).reason).toContain('not read yet')
+  })
+
+  test('an option decides even while the file is unread', () => {
+    const cfg = buildConfig({ keys: {}, customKeys: new Map(), warnings: [] }, { ...EMPTY, openrouterProviders: ['openai'] }, newConfigFile())
+    expect(cfg.openrouterFilter).toEqual(only('openai'))
+  })
+
+  test('fail closed: file error with no good values', async () => {
+    const { cfg } = await fileConfig('{ not json', EMPTY)
+    undetermined(cfg)
+    expect((cfg.openrouterFilter as any).reason).toContain('unreadable')
+  })
+
+  test('fail closed: file field not an array, stored raw by parseConfigFile', async () => {
+    const parsed = parseConfigFile(json({ openrouterProviders: 'zai' }))
+    expect(parsed.ok && parsed.values.fields.openrouterProviders).toBe('zai')
+    const { cfg } = await fileConfig(json({ openrouterProviders: 'zai' }), EMPTY)
+    undetermined(cfg)
+    expect(cfg.warnings.some(w => w.includes('openrouterProviders') && w.includes('list'))).toBe(true)
+    for (const v of [null, 5, {}, true]) undetermined((await fileConfig(json({ openrouterProviders: v }), EMPTY)).cfg)
+  })
+
+  test('fail closed: file field non-empty but every entry invalid, or non-string items only', async () => {
+    undetermined((await fileConfig(json({ openrouterProviders: ['!!', ''] }), EMPTY)).cfg)
+    undetermined((await fileConfig(json({ openrouterProviders: [1] }), EMPTY)).cfg)
+  })
+
+  test('a bad file after a good one keeps the good values filter', async () => {
+    const f = fakeFs({ HOME }, { [PATH]: { text: json({ openrouterProviders: ['openai'] }), mtimeMs: 1 } })
+    const file = newConfigFile()
+    await reloadFileIfChanged(f.$, file)
+    f.files[PATH] = { text: '{ broken', mtimeMs: 2 }
+    await reloadFileIfChanged(f.$, file)
+    expect(file.status).toBe('error')
+    expect((await loadConfig(f.$, EMPTY, file)).openrouterFilter).toEqual(only('openai'))
+  })
+
+  test('a file that goes missing after a good one: none', async () => {
+    const f = fakeFs({ HOME }, { [PATH]: { text: json({ openrouterProviders: ['openai'] }), mtimeMs: 1 } })
+    const file = newConfigFile()
+    await reloadFileIfChanged(f.$, file)
+    delete f.files[PATH]
+    await reloadFileIfChanged(f.$, file)
+    expect((await loadConfig(f.$, EMPTY, file)).openrouterFilter).toEqual({ kind: 'none' })
   })
 })
