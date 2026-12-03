@@ -1,6 +1,6 @@
 # Provider Router for Claude Code
 
-Run OpenAI, Z.ai (GLM), xAI (Grok), the Anthropic Platform API or any
+Run OpenAI, Z.ai (GLM), xAI (Grok), OpenRouter, the Anthropic Platform API or any
 OpenAI-compatible server inside Claude Code, next to your Claude subscription.
 
 Provider Router is a Claude Code plugin. It routes each model request by the
@@ -11,8 +11,9 @@ prefix of its model id:
 | `zai:glm-5.3` | Z.ai, with your Z.ai key |
 | `openai:gpt-5` | OpenAI, with your OpenAI key |
 | `xai:grok-4.7` | xAI, with your xAI key |
+| `openrouter:z-ai/glm-4.6` | OpenRouter, with your OpenRouter key |
 | `anthropic:claude-opus-4-6` | Anthropic Platform API, with a Platform key |
-| `custom:<name>:<model>` | an OpenAI-compatible endpoint you add (LiteLLM, vLLM, Ollama, OpenRouter, ...) |
+| `custom:<name>:<model>` | an OpenAI-compatible endpoint you add (LiteLLM, vLLM, Ollama, ...) |
 | `opus`, `sonnet`, `haiku`, anything unprefixed | your Claude subscription, untouched |
 
 What you get:
@@ -61,6 +62,7 @@ What you get:
    export ZAI_API_KEY=...                     # zai:<model>
    export OPENAI_API_KEY=sk-...               # openai:<model>
    export XAI_API_KEY=...                     # xai:<model> (Grok)
+   export OPENROUTER_API_KEY=sk-or-...        # openrouter:<vendor>/<model>
    export ROUTER_ANTHROPIC_API_KEY=sk-ant-... # anthropic:<model>
    ```
 
@@ -111,12 +113,14 @@ opens every option of the plugin (`/config` shows the same options):
 | Anthropic Platform API key (`anthropicApiKey`) | key for `anthropic:` models |
 | Z.ai API key (`zaiApiKey`) | key for `zai:` models |
 | xAI API key (`xaiApiKey`) | key for `xai:` models (Grok) |
+| OpenRouter API key (`openrouterApiKey`) | key for `openrouter:` models |
+| OpenRouter hosting providers (`openrouterProviders`) | provider slugs OpenRouter may use, see [OpenRouter](#openrouter) |
 | Custom endpoints (`customEndpoints`) | `name=url` entries, see [Custom endpoints](#custom-endpoints) |
 | Context windows (`contextWindows`) | `model=tokens` entries, see [Context windows](#context-windows) |
 | Auto mode classifier (`autoModeClassifier`) | on by default, see [Auto mode](#auto-mode) |
 
 Keys entered here are kept in Claude Code's secure storage. The last three
-fields can also live in the [config file](#config-file); a list set here
+fields (and `openrouterProviders`) can also live in the [config file](#config-file); a list set here
 (not empty) wins over the file's. A change applies at once: it reloads the
 plugin, and a routed conversation carries on (see
 [Conversation history](#limits)). If a field is missing, the session still
@@ -134,6 +138,7 @@ settings screen wins when both are set.
 | `openai:` | OpenAI Platform (`https://api.openai.com/v1`) | `OPENAI_API_KEY` | `openaiApiKey` |
 | `zai:` | Z.ai, Anthropic-compatible endpoint (`https://api.z.ai/api/anthropic`) | `ZAI_API_KEY` | `zaiApiKey` |
 | `xai:` | xAI, Chat Completions (`https://api.x.ai/v1`) | `XAI_API_KEY` | `xaiApiKey` |
+| `openrouter:` | OpenRouter, Anthropic-compatible endpoint (`https://openrouter.ai/api`) | `OPENROUTER_API_KEY` | `openrouterApiKey` |
 | `custom:<name>:` | an OpenAI-compatible endpoint you add | `ROUTER_CUSTOM_API_KEYS` | none (env only) |
 
 Env variables are read when Claude Code starts; after changing one, restart
@@ -153,7 +158,8 @@ when `CLAUDE_CONFIG_DIR` is set):
 {
   "customEndpoints": ["litellm=http://localhost:4000/v1", "zaioa=https://api.z.ai/api/paas/v4"],
   "contextWindows": ["custom:litellm:my-model=128000"],
-  "autoModeClassifier": true
+  "autoModeClassifier": true,
+  "openrouterProviders": ["z-ai"]
 }
 ```
 
@@ -167,6 +173,7 @@ combine:
 | Option | Used value |
 |---|---|
 | `customEndpoints`, `contextWindows` | the settings list when it is not empty, else the file's |
+| `openrouterProviders` | a non-empty settings list when it is valid, else the file's; fails closed, see [OpenRouter](#openrouter) |
 | `autoModeClassifier` | on only when no source says otherwise: `false` (or an invalid value) in the settings or the file turns it off, and so does a file that cannot be read or is not valid JSON |
 
 The file is re-read when it changes, without a restart or reload: the router
@@ -176,10 +183,55 @@ keeps its last good values, with the classifier off until it is fixed.
 `/providers` shows the file's path and state on its `config file:` line
 (`loaded`, `missing` or `error: ...`).
 
+### OpenRouter
+
+`openrouter:<vendor>/<model>` sends a model to OpenRouter's Anthropic-compatible
+endpoint (`https://openrouter.ai/api`) with your OpenRouter key. Examples:
+`openrouter:z-ai/glm-4.6`, `openrouter:openai/gpt-5`,
+`openrouter:anthropic/claude-sonnet-4.5`. Copy the id from the model's page
+on OpenRouter. This is a built-in provider, not the `custom:openrouter`
+entry shown under [Custom endpoints](#custom-endpoints), which uses
+Chat Completions.
+
+OpenRouter is unit-tested only until a live smoke run has been done.
+
+**Host filter.** OpenRouter may send a request to any host that serves the
+model. `openrouterProviders` limits it to the hosts you list; the router sends
+them as `provider.only`. Set it in the settings screen or in the
+[config file](#config-file):
+
+```json
+{ "openrouterProviders": ["z-ai"] }
+```
+
+- Slugs are the provider names on the model pages of OpenRouter, for example
+  `z-ai`, `openai`, `anthropic`. Copy them from there. A slug may have a
+  quantization part, such as `deepinfra/fp8`.
+- `zai` is accepted as an alias for `z-ai`. Entries are trimmed, lowercased
+  and deduplicated; an entry that is not a slug is skipped with a warning.
+- No filter (field absent, or `[]`): any host.
+- **The filter fails closed.** If a filter is set but cannot be determined,
+  every `openrouter:` request is refused and nothing is sent. That covers a
+  settings list with no valid entry, a file field that is not a list or has no
+  valid entry, and a config file that is bad or unreadable with no earlier
+  good version. It also covers the case where no filter is set at all while
+  the config file has not been read yet, or is broken with no earlier good
+  version, because the file might hold a filter. The refusal reads
+  `openrouter filter undetermined: <reason>; requests are refused until it is
+  resolved`. Fix the file (no restart needed) and the next request goes
+  through.
+- `/providers` shows the filter in effect, see
+  [The `/providers` command](#the-providers-command).
+
+**Thinking and effort.** `anthropic/*` models via OpenRouter run with thinking
+disabled and no effort (they may reason by default otherwise). For any other
+model the chosen effort is sent as `output_config.effort` when it is
+`low`, `medium`, `high`, `xhigh` or `max`.
+
 ### Custom endpoints
 
 A custom endpoint is any server that speaks the OpenAI Chat Completions API:
-LiteLLM, vLLM, Ollama, OpenRouter, a company gateway, or Z.ai's own
+LiteLLM, vLLM, Ollama, a company gateway, or Z.ai's own
 OpenAI-compatible API. Add one `name=url` entry per endpoint to
 `customEndpoints`, then use `custom:<name>:<model>`. The URL is the base that
 `/chat/completions` and `/models` are appended to.
@@ -225,6 +277,7 @@ Z.ai offers GLM-5.4 with a 1M window only when asked for through the `[1m]`
 suffix (`zai:glm-5.4[1m]`); the router still counts 200K for that id unless
 you add a `contextWindows` entry for it (`zai:glm-5.4[1m]=1000000`).
 | `xai:grok-build*` | 256K |
+| `openrouter:<vendor>/...` | the same families as above: `anthropic/claude-*`, `z-ai/glm*` (`glm-4.5*`: 128K), `openai/gpt-*`, `x-ai/grok-*` |
 
 The router compacts a routed main session after a turn that used 85% of the
 input room: the window less the model's output limit, which every request
@@ -316,6 +369,7 @@ anthropic:<model>         anthropic:claude-opus-4-6
 openai:<model>            openai:gpt-5
 zai:<model>               zai:glm-5.3, zai:glm-5.4
 xai:<model>               xai:grok-4.7
+openrouter:<vendor>/<model>  openrouter:z-ai/glm-4.6, openrouter:openai/gpt-5
 custom:<name>:<model>     custom:litellm:my-model, custom:ollama:qwen3:32b
 anything else             your Claude subscription, untouched
 ```
@@ -380,6 +434,7 @@ picker's effort control (←/→) works for it. The id sent stays the row's
 |---|---|
 | `zai:` | `output_config.effort` (Z.ai maps `medium` to `high`, `xhigh` to `max`) |
 | `openai:`, `xai:` reasoning models | `reasoning_effort` (see [Limits](#limits)) |
+| `openrouter:` (not `anthropic/*`) | `output_config.effort` (`anthropic/*` models run with thinking disabled and no effort) |
 | everything else | not sent |
 
 ### Subagents on another provider
@@ -455,6 +510,9 @@ id anywhere); anything else is refused, and auto mode fails closed.
   `(missing)`, `(not read yet)` or `(error: ...)`;
 - the transport in use (`transport: curl`, or `transport: fetch (30 s limit)`
   when `curl` cannot be started);
+- the OpenRouter filter, one line: `openrouter filter: only z-ai, openai`,
+  `openrouter filter: none (no provider restriction)` or
+  `openrouter filter: undetermined (<reason>); openrouter: requests are refused`;
 - the `autoModeClassifier` setting and how many classifier requests were
   passed and refused;
 - the safety counters `shadow: shadowLeaks N, shadowRefused M`.
@@ -484,13 +542,16 @@ id anywhere); anything else is refused, and auto mode fails closed.
 - **No extended thinking** on any routed model; thinking blocks in a reply
   are dropped.
 - **Effort** (Claude Code's effort level, such as the `/model` picker's
-  effort control) reaches three providers; elsewhere it is not sent:
+  effort control) reaches four providers; elsewhere it is not sent:
   - `zai:` gets `output_config.effort` (`low`, `medium`, `high`, `xhigh`,
     `max`). GLM-5.4 and GLM-5.3 support `low`, `high` and `max`; Z.ai maps
     `medium` to `high` and `xhigh` to `max`. A numeric effort is not sent.
   - `openai:` reasoning models (`o*`, `gpt-5*` except `gpt-5-chat*`) and
     `xai:` reasoning models (every `grok` id except `*non-reasoning*`) get
     `reasoning_effort`. On xAI, `xhigh` and `max` are sent as `xhigh`.
+  - `openrouter:` models get `output_config.effort` for the same five
+    levels, except `anthropic/*` models: those run with thinking disabled
+    and no effort.
 - **Reasoning models drop sampling settings.** `temperature` and `top_p` are
   not sent to OpenAI and xAI reasoning models; xAI reasoning models also
   drop `stop` sequences, which xAI rejects.
@@ -516,6 +577,7 @@ id anywhere); anything else is refused, and auto mode fails closed.
   | `anthropic:claude-sonnet*`, `claude-haiku*` | 64000 |
   | `zai:glm*` (`glm-5.3`, `glm-5.4`, ...) | 32768 |
   | `xai:grok-4*`, `xai:grok-build*` | 32768 (assumed: xAI publishes no maximum) |
+  | `openrouter:<vendor>/...` | the same limit as the family above (`anthropic/claude-*`, `z-ai/glm*`, `openai/gpt-*`, `x-ai/grok-*`) |
   | everything else, every `custom:` model | 8192, not configurable |
 
   A very long file write on an 8192 model can stop at the limit.
@@ -630,7 +692,8 @@ id anywhere); anything else is refused, and auto mode fails closed.
                                      through a curl child process
                                         |                     |
                              Anthropic Messages API   OpenAI Chat Completions
-                             anthropic:, zai:         openai:, xai:, custom:<name>:
+                             anthropic:, zai:,        openai:, xai:, custom:<name>:
+                             openrouter:
                              (as is)                  (translated both ways)
                                         |                     |
                                   3. the provider's reply is returned to the
@@ -664,6 +727,7 @@ Providers (at the v0.1.0 release, Claude Code 2.1.323):
 | Anthropic Platform (`anthropic:`) | unit-tested; requests reach the API and `/providers models` works, no full live run |
 | OpenAI Platform (`openai:`) | unit-tested only |
 | xAI (`xai:`) | unit-tested only; no live run yet |
+| OpenRouter (`openrouter:`) | unit-tested only; no live run yet |
 
 Auto mode and transport (Claude Code 2.1.325, local mock provider):
 auto mode with routed models (routed main session starting a subagent, a
@@ -696,6 +760,7 @@ only when its key is set):
 ZAI_API_KEY=... scripts/smoke.sh
 OPENAI_API_KEY=sk-... SMOKE_ONLY=openai scripts/smoke.sh
 XAI_API_KEY=... SMOKE_ONLY=xai scripts/smoke.sh
+OPENROUTER_API_KEY=sk-or-... SMOKE_ONLY=openrouter scripts/smoke.sh
 SMOKE_CUSTOM_URL=http://localhost:4000/v1 SMOKE_CUSTOM_NAME=litellm \
   SMOKE_CUSTOM_MODEL=my-model ROUTER_CUSTOM_API_KEYS="litellm=sk-..." scripts/smoke.sh
 ```
@@ -706,11 +771,13 @@ Needs `claude`, `jq` and `timeout` (on macOS `brew install coreutils` gives
 | Variable | Meaning |
 |---|---|
 | `SMOKE_CASES` | any of `main turns switch sub parallel background errors` (default all) |
-| `SMOKE_ONLY` | provider labels: `anthropic zai openai xai custom` |
+| `SMOKE_ONLY` | provider labels: `anthropic zai openai xai openrouter custom` |
 | `SMOKE_ANTHROPIC_MODEL` | default `claude-haiku-5-5` |
 | `SMOKE_ZAI_MODEL` | default `glm-5.3` |
 | `SMOKE_OPENAI_MODEL` | default `gpt-5-mini` |
 | `SMOKE_XAI_MODEL` | default `grok-4.7` |
+| `SMOKE_OPENROUTER_MODEL` | default `z-ai/glm-4.6` |
+| `SMOKE_OPENROUTER_PROVIDERS` | comma-separated hosts for `openrouterProviders`, default `z-ai` |
 | `SMOKE_CUSTOM_NAME` | default `smoke` |
 | `SMOKE_MAIN_MODEL` | subscription model for the subagent and switch cases (default: your default model) |
 | `SMOKE_TIMEOUT` | seconds per session, default 600 |

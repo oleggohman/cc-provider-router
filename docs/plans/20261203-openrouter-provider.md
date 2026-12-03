@@ -209,9 +209,9 @@
 - [x] run `python3 scripts/probes/check-predicate.py --selftest`
 
 ### Task 9: [Final] Update documentation
-- [ ] README: keys table; an OpenRouter section (id form, filter with examples, slug notes, `zai` → `z-ai`, fail-closed behaviour (it applies even with no filter set: while the config file is unread or broken with no earlier good version, `openrouter:` requests are refused), the anthropic/* thinking rule); effort table (README ~381); thinking/effort bullets (~484-503); architecture diagram (~633); live-status table (~661-666, "unit-tested only"); `SMOKE_ONLY` row (~709); limits table
-- [ ] CLAUDE.md: layout note for `openrouterFields` and the `extra` argument; "Adding a provider"; config file field list in Conventions (add `openrouterProviders` and its fail-closed rule); smoke key list (~208-209)
-- [ ] move this plan to `docs/plans/completed/`
+- [x] README: keys table; an OpenRouter section (id form, filter with examples, slug notes, `zai` → `z-ai`, fail-closed behaviour (it applies even with no filter set: while the config file is unread or broken with no earlier good version, `openrouter:` requests are refused), the anthropic/* thinking rule); effort table (README ~381); thinking/effort bullets (~484-503); architecture diagram (~633); live-status table (~661-666, "unit-tested only"); `SMOKE_ONLY` row (~709); limits table
+- [x] CLAUDE.md: layout note for `openrouterFields` and the `extra` argument; "Adding a provider"; config file field list in Conventions (add `openrouterProviders` and its fail-closed rule); smoke key list (~208-209)
+- [x] move this plan to `docs/plans/completed/` (done by the harness at completion)
 
 ## Post-Completion
 *Items requiring manual intervention or external systems - no checkboxes, informational only*

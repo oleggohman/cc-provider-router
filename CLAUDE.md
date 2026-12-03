@@ -29,7 +29,9 @@ are in `README.md`; the engine behaviour the design depends on is in
 - `hooks/request.ts`, `hooks/translate.ts`, `hooks/providers/{anthropic,openai}.ts`:
   request building and the two adapters. `hooks/limits.ts`: per-model
   context windows and max output tokens (one prefix-matched table).
-  `hooks/call.ts`: timeout/cancel of a provider call and the shared fetch and
+  `hooks/providers/anthropic.ts` also has `openrouterFields` (OpenRouter's
+  `provider.only` filter, thinking and effort), passed to `complete` as its
+  `extra` argument and merged last into the body. `hooks/call.ts`: timeout/cancel of a provider call and the shared fetch and
   adapter-result types. `hooks/transport.ts`: provider calls through a `curl`
   child (`$.process.spawn`, argv `curl --disable --config -`, key and body
   on stdin only; `$.http.fetch` as the fallback, 30 s host limit).
@@ -51,15 +53,22 @@ are in `README.md`; the engine behaviour the design depends on is in
 - Config is read only from `register`'s `options`, env (`$.env.get` with
   literal names) and the plugin's own file
   `${CLAUDE_CONFIG_DIR or HOME/.claude}/provider-router.json`
-  (`customEndpoints`, `contextWindows`, `autoModeClassifier`; key fields there
-  are ignored with a warning). A `/config` change reloads the module; no live
+  (`customEndpoints`, `contextWindows`, `autoModeClassifier`,
+  `openrouterProviders`; key fields there are ignored with a warning). A `/config` change reloads the module; no live
   `$.config` reads. The file does not reload it: `hooks/config.ts`
   (`reloadFileIfChanged`, `refreshWithin`) re-checks its `mtimeMs` only at a
   routed step's start, at `/providers` and, bounded at 1 s, for a request
   that reached rule 3 and matches the classifier predicate; env keys are kept
   across a re-read. Merge rules in the `config.ts` header: a non-empty list
   option wins, else the file's; the classifier is on only when no source says
-  otherwise (a bad, unreadable or unchecked file is off). Never call
+  otherwise (a bad, unreadable or unchecked file is off). **The
+  `openrouterProviders` filter fails closed** (`openrouterFilterOf`, header of
+  `config.ts`): an unreadable or never-read file, or a bad one with no earlier
+  good version, makes the filter `undetermined` even when no filter is set,
+  and `openrouter:` requests are refused before anything is sent; a field that
+  is not a list or has no valid entry is `undetermined` too. Only an absent
+  field, `[]` or a missing file means no filter. Any change there needs a
+  test asserting zero network calls. Never call
   `$.session.authorize()` or set `init.auth`: routed calls bill the
   configured key, never the subscription.
 - **The shadow capture fails closed.** Do not weaken the rules in
@@ -174,6 +183,8 @@ are in `README.md`; the engine behaviour the design depends on is in
   (zai does, anthropic does not). OpenAI-compatible: a branch in `targetFor` (`hooks/providers/openai.ts`). An
   endpoint quirk goes in the `OpenAITarget` fields (`rejectsStop`,
   `effortScale`), passed through `ChatOptions` to `toChat`, as xAI does.
+  Per-request body fields on an Anthropic-compatible row (OpenRouter): a
+  function such as `openrouterFields`, passed to `complete` as `extra`.
 - Its prefix in `SimpleProvider` and `SIMPLE` (`hooks/route.ts`; error text and
   `KeyedProvider` follow) and the dispatch in `routedStep`.
 - Key: `KEY_SOURCES` plus a literal `$.env.get('<NAME>')` in `loadConfig`
@@ -206,7 +217,8 @@ test files; those are known and not failures.
 `.claude-plugin/types/` is generated on first load and git-ignored.
 
 `scripts/smoke.sh` reads `ROUTER_ANTHROPIC_API_KEY`, `ZAI_API_KEY`,
-`OPENAI_API_KEY`, `XAI_API_KEY`, and for a custom endpoint `SMOKE_CUSTOM_URL`,
+`OPENAI_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY` (with
+`SMOKE_OPENROUTER_MODEL` and `SMOKE_OPENROUTER_PROVIDERS`), and for a custom endpoint `SMOKE_CUSTOM_URL`,
 `SMOKE_CUSTOM_NAME`, `SMOKE_CUSTOM_MODEL`, `ROUTER_CUSTOM_API_KEYS`; see its
 header for the rest. It passes plugin options via `--settings` with
 `pluginConfigs["provider-router@inline"]`.
