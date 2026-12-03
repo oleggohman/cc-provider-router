@@ -47,8 +47,10 @@ hosting providers OpenRouter may send a request to (for example only `zai`,
 
 - Transport: OpenRouter's Anthropic Messages endpoint,
   `https://openrouter.ai/api/v1/messages`, Bearer auth, no translation. A row
-  `openrouter` in `ANTHROPIC_ROWS` with `effort: true` (OpenRouter maps
-  `output_config.effort` onto every reasoning model).
+  `openrouter` in `ANTHROPIC_ROWS` with no `effort` flag: the effort is sent
+  per model by `openrouterFields`, through `complete`'s `extra` argument
+  (OpenRouter maps `output_config.effort` onto every reasoning model; see
+  Thinking below for `anthropic/*`).
 - Setting `openrouterProviders`: a list option in `/config` (plugin.json
   `userConfig`, `multiple: true`) and the same field in
   `provider-router.json`; merge rule as for the other lists (a non-empty

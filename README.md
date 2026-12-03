@@ -173,7 +173,7 @@ combine:
 | Option | Used value |
 |---|---|
 | `customEndpoints`, `contextWindows` | the settings list when it is not empty, else the file's |
-| `openrouterProviders` | a non-empty settings list when it is valid, else the file's; fails closed, see [OpenRouter](#openrouter) |
+| `openrouterProviders` | the settings list when it is not empty, else the file's; a list with no valid entry does not fall back, it refuses `openrouter:` requests (fails closed, see [OpenRouter](#openrouter)) |
 | `autoModeClassifier` | on only when no source says otherwise: `false` (or an invalid value) in the settings or the file turns it off, and so does a file that cannot be read or is not valid JSON |
 
 The file is re-read when it changes, without a restart or reload: the router
@@ -282,12 +282,12 @@ these families, matched by id prefix (dated and newer ids such as
 | `anthropic:claude-opus*`, `claude-sonnet*`, `claude-haiku*` | 200K |
 | `zai:glm*` (`glm-5.3`, `glm-5.4`, ...) | 200K (`glm-4.5*`: 128K) |
 | `xai:grok-4*` | 500K (`grok-4.20*`, `grok-4.3*`: 1M) |
+| `xai:grok-build*` | 256K |
+| `openrouter:<vendor>/...` | the same families as above: `anthropic/claude-*`, `z-ai/glm*` (`glm-4.5*`: 128K), `openai/gpt-*`, `openai/o1*`, `o3*`, `o4-mini*`, `x-ai/grok-*` |
 
 Z.ai offers GLM-5.4 with a 1M window only when asked for through the `[1m]`
 suffix (`zai:glm-5.4[1m]`); the router still counts 200K for that id unless
 you add a `contextWindows` entry for it (`zai:glm-5.4[1m]=1000000`).
-| `xai:grok-build*` | 256K |
-| `openrouter:<vendor>/...` | the same families as above: `anthropic/claude-*`, `z-ai/glm*` (`glm-4.5*`: 128K), `openai/gpt-*`, `openai/o1*`, `o3*`, `o4-mini*`, `x-ai/grok-*` |
 
 The router compacts a routed main session after a turn that used 85% of the
 input room: the window less the model's output limit, which every request
@@ -569,7 +569,7 @@ id anywhere); anything else is refused, and auto mode fails closed.
   deprecated, so `xai:` goes to its OpenAI-compatible API (which xAI lists
   as legacy next to its Responses API).
 - **Prompt caching and server tools** (web search, code execution) are passed
-  to `anthropic:` and `zai:` as Claude Code wrote them (at most 4 cache
+  to `anthropic:`, `zai:` and `openrouter:` as Claude Code wrote them (at most 4 cache
   breakpoints); whether they work is up to the provider and has not been
   verified live. On `openai:`, `xai:` and `custom:` neither is translated.
 - **Deferred tools** (tool search) are sent once loaded; until then they are
