@@ -22,7 +22,7 @@ const SECRET_NAME = /authorization|api-key|apikey|cookie|token|secret|credential
 const CLASSIFIER_BETA = /^auto-mode-classifier-\d{4}-\d{2}-\d{2}$/
 const SHADOW_MODEL = 'provider-router-shadow'
 // A router-prefixed id inside a string (as hooks/shadow.ts checks it).
-const PREFIXED = /(?:^|[^A-Za-z0-9_.-])(?:anthropic|openai|zai|xai|custom):/
+const PREFIXED = /(?:^|[^A-Za-z0-9_.-])(?:anthropic|openai|zai|xai|openrouter|custom):/
 const FIELD_NAME = /^[a-z][a-z0-9_]{0,63}$/
 
 // The shape of a JSON value, with no value in it: `null`, `boolean`,

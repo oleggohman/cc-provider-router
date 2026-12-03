@@ -48,6 +48,17 @@ describe('loadConfig', () => {
     expect(c.keys.xai).toBe('cfg-xai')
   })
 
+  test('OpenRouter key from OPENROUTER_API_KEY env', async () => {
+    const c = await loadConfig(fakeEnv({ OPENROUTER_API_KEY: 'env-or' }), EMPTY)
+    expect(c.keys.openrouter).toBe('env-or')
+    expect(c.warnings).toEqual([])
+  })
+
+  test('OpenRouter key: the openrouterApiKey option wins over OPENROUTER_API_KEY', async () => {
+    const c = await loadConfig(fakeEnv({ OPENROUTER_API_KEY: 'env-or' }), { ...EMPTY, openrouterApiKey: 'cfg-or' })
+    expect(c.keys.openrouter).toBe('cfg-or')
+  })
+
   test('no xAI key when neither the option nor the env is set', async () => {
     const c = await loadConfig(fakeEnv({}), EMPTY)
     expect(c.keys.xai).toBe(undefined)
@@ -482,5 +493,7 @@ describe('missingKeyMessage', () => {
     expect(missingKeyMessage('zai')).toContain('zaiApiKey')
     expect(missingKeyMessage('xai')).toContain('XAI_API_KEY')
     expect(missingKeyMessage('xai')).toContain('xaiApiKey')
+    expect(missingKeyMessage('openrouter')).toContain('OPENROUTER_API_KEY')
+    expect(missingKeyMessage('openrouter')).toContain('openrouterApiKey')
   })
 })

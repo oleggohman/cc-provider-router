@@ -43,6 +43,23 @@ describe('parseModel', () => {
     expect(ID_FORMS).toContain('xai:<id>')
   })
 
+  test('openrouter: prefix keeps the vendor/model id', async () => {
+    expect(parseModel('openrouter:z-ai/glm-4.6')).toEqual({ provider: 'openrouter', model: 'z-ai/glm-4.6' })
+  })
+
+  test('openrouter: a :free suffix stays part of the id', async () => {
+    expect(parseModel('openrouter:openai/gpt-5:free')).toEqual({ provider: 'openrouter', model: 'openai/gpt-5:free' })
+  })
+
+  test('openrouter: alone is malformed (a local error, never the engine)', async () => {
+    expect(parseModel('openrouter:')).toBe(null)
+    expect(classifyModel('openrouter:')).toEqual({ kind: 'malformed', prefix: 'openrouter' })
+  })
+
+  test('ID_FORMS names openrouter:<id>', async () => {
+    expect(ID_FORMS).toContain('openrouter:<id>')
+  })
+
   test('zai: with an empty id is not routed', async () => {
     expect(parseModel('zai:')).toBe(null)
   })

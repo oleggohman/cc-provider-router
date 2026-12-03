@@ -48,7 +48,7 @@ CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 
 SHADOW=provider-router-shadow
 # A router-prefixed model id (route.ts ROUTER_PREFIXES), as a jq regex.
-PREFIX_RE='^(anthropic|openai|zai|xai|custom)(:|$)'
+PREFIX_RE='^(anthropic|openai|zai|xai|openrouter|custom)(:|$)'
 ANTHROPIC_MODEL="${SMOKE_ANTHROPIC_MODEL:-claude-haiku-5-5}"
 ZAI_MODEL="${SMOKE_ZAI_MODEL:-glm-5.3}"
 OPENAI_MODEL="${SMOKE_OPENAI_MODEL:-gpt-5-mini}"

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
-import { answerShadow, guardFetch, stage, type AnswerIO, type AnswerJob, type AnswerStep } from './answer.ts'
+import { answerShadow, guardFetch, providerSend, stage, type AnswerIO, type AnswerJob, type AnswerStep } from './answer.ts'
 import { DEFAULT_TIMEOUT_MS } from './call.ts'
+import { missingKeyMessage } from './config.ts'
 import { maxOutputTokens } from './limits.ts'
 import { buildRequest } from './request.ts'
 import { SHADOW_MODEL, beginShadow, endShadow, resetShadow } from './shadow.ts'
@@ -396,6 +397,16 @@ describe('answerShadow: Esc', () => {
     expect(p.calls.length).toBe(0)
     expect(recovered).toBe(0)
     expect(JSON.stringify([...threads])).toBe(before)
+  })
+})
+
+describe('providerSend: openrouter', () => {
+  test('an openrouter route returns the missing-key message and never reaches fetch', async () => {
+    const p = provider([{ status: 200, text: textReply('X') }])
+    const t = providerSend({ provider: 'openrouter', model: 'z-ai/glm-4.6' }, cfg({}), 'high', p.fetch)
+    expect(t.ok).toBe(false)
+    if (!t.ok) expect(t.message).toBe(missingKeyMessage('openrouter'))
+    expect(p.calls.length).toBe(0)
   })
 })
 

@@ -1072,8 +1072,8 @@ async function withJobs<T>(loops: string[], body: () => Promise<T>): Promise<T> 
 }
 
 describe('unconditional refusal: router-prefixed model ids never reach the first-party host', () => {
-  const PREFIXED = ['custom:x:y', 'anthropic:claude-fable-5-2', 'zai:glm-5.3', 'openai:gpt-5']
-  const MALFORMED = ['openai:', 'custom:gw', 'custom:gw:', 'zai:', 'anthropic:']
+  const PREFIXED = ['custom:x:y', 'anthropic:claude-fable-5-2', 'zai:glm-5.3', 'openai:gpt-5', 'openrouter:x/y']
+  const MALFORMED = ['openai:', 'custom:gw', 'custom:gw:', 'zai:', 'anthropic:', 'openrouter:']
 
   for (const jobs of [[], ['main'], ['a1']]) {
     const label = jobs.length ? `with a job pending on ${jobs[0]}` : 'with no job pending'
@@ -1824,7 +1824,7 @@ describe('the router-prefix check agrees with route.ts', () => {
     resetShadow()
     const net = network()
     const prefixes = [...ID_FORMS.matchAll(/\b([a-z]+):</g)].map(m => m[1]!)
-    expect(prefixes.sort()).toEqual(['anthropic', 'custom', 'openai', 'xai', 'zai'])
+    expect(prefixes.sort()).toEqual(['anthropic', 'custom', 'openai', 'openrouter', 'xai', 'zai'])
     for (const p of prefixes) {
       expect(classifyModel(`${p}:a:b`).kind).not.toBe('unprefixed')
       expect(refused(await fetchVia(net, engineReq({ ...CONVERSATION, model: `${p}:a:b` })))).toBe(true)

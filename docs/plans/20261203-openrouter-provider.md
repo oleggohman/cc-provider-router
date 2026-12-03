@@ -130,12 +130,12 @@
 - Modify: `hooks/shadow.test.ts`
 - Modify: `scripts/probes/check-predicate.py`, `scripts/smoke.sh`, `tests/observer-plugin/hooks/register.ts`
 
-- [ ] write failing tests in `hooks/route.test.ts`: `openrouter:z-ai/glm-4.6` → `{ provider: 'openrouter', model: 'z-ai/glm-4.6' }`; `openrouter:openai/gpt-5:free` keeps `:free`; `openrouter:` is malformed; `ID_FORMS` names `openrouter:<id>`
-- [ ] write failing tests in `hooks/config.test.ts`: key from env `OPENROUTER_API_KEY`, from option `openrouterApiKey` (option wins), `missingKeyMessage('openrouter')` names both; `OPENROUTER_API_KEY` is in the transport's blanked env list
-- [ ] write failing tests: `hooks/answer.test.ts` `providerSend` for an `openrouter:` route returns the missing-key message (zero fetch calls); `hooks/shadow.test.ts` an engine request naming `openrouter:x/y` is refused with zero network
-- [ ] implement: `'openrouter'` in `SimpleProvider`/`SIMPLE`; `KEY_SOURCES.openrouter` and the literal `$.env.get('OPENROUTER_API_KEY')` in `envKeys`; in `providerSend` an explicit `if (route.provider === 'openrouter') return { ok: false, message: missingKeyMessage('openrouter') }` (replaced in Task 4)
-- [ ] add `openrouter` to `PREFIX`, `ID_IN_TEXT`, `PREFIXED_IN_URL` in `scripts/probes/check-predicate.py` with a `--selftest` case, to `PREFIX_RE` in `scripts/smoke.sh`, and to `PREFIXED` in `tests/observer-plugin/hooks/register.ts`
-- [ ] run `npm test`, `npm run typecheck`, `npm run validate`, `python3 scripts/probes/check-predicate.py --selftest` - must pass before Task 2
+- [x] write failing tests in `hooks/route.test.ts`: `openrouter:z-ai/glm-4.6` → `{ provider: 'openrouter', model: 'z-ai/glm-4.6' }`; `openrouter:openai/gpt-5:free` keeps `:free`; `openrouter:` is malformed; `ID_FORMS` names `openrouter:<id>`
+- [x] write failing tests in `hooks/config.test.ts`: key from env `OPENROUTER_API_KEY`, from option `openrouterApiKey` (option wins), `missingKeyMessage('openrouter')` names both; `OPENROUTER_API_KEY` is in the transport's blanked env list
+- [x] write failing tests: `hooks/answer.test.ts` `providerSend` for an `openrouter:` route returns the missing-key message (zero fetch calls); `hooks/shadow.test.ts` an engine request naming `openrouter:x/y` is refused with zero network
+- [x] implement: `'openrouter'` in `SimpleProvider`/`SIMPLE`; `KEY_SOURCES.openrouter` and the literal `$.env.get('OPENROUTER_API_KEY')` in `envKeys`; in `providerSend` an explicit `if (route.provider === 'openrouter') return { ok: false, message: missingKeyMessage('openrouter') }` (replaced in Task 4)
+- [x] add `openrouter` to `PREFIX`, `ID_IN_TEXT`, `PREFIXED_IN_URL` in `scripts/probes/check-predicate.py` with a `--selftest` case, to `PREFIX_RE` in `scripts/smoke.sh`, and to `PREFIXED` in `tests/observer-plugin/hooks/register.ts`
+- [x] run `npm test`, `npm run typecheck`, `npm run validate`, `python3 scripts/probes/check-predicate.py --selftest` - must pass before Task 2
 
 ### Task 2: The `openrouterProviders` filter in config (fails closed)
 

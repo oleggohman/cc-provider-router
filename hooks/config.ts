@@ -64,6 +64,7 @@ export const KEY_SOURCES: Record<KeyedProvider, { env: string; field: string }> 
   anthropic: { env: 'ROUTER_ANTHROPIC_API_KEY', field: 'anthropicApiKey' },
   zai: { env: 'ZAI_API_KEY', field: 'zaiApiKey' },
   xai: { env: 'XAI_API_KEY', field: 'xaiApiKey' },
+  openrouter: { env: 'OPENROUTER_API_KEY', field: 'openrouterApiKey' },
 }
 
 const NAME_RE = /^[A-Za-z0-9_-]+$/
@@ -310,6 +311,7 @@ export async function loadEnv($: Env, options: Options): Promise<EnvPart> {
     anthropic: await $.env.get('ROUTER_ANTHROPIC_API_KEY'),
     zai: await $.env.get('ZAI_API_KEY'),
     xai: await $.env.get('XAI_API_KEY'),
+    openrouter: await $.env.get('OPENROUTER_API_KEY'),
   }
   const keys: Config['keys'] = {}
   for (const p of Object.keys(KEY_SOURCES) as KeyedProvider[]) {

@@ -138,7 +138,7 @@ describe('curlFetch: argv and config', () => {
     const s = fakeSpawn()
     await curlFetch(s.spawn, opts({ env: { HOME: '/tmp/x', CURL_HOME: '/tmp/x' } }))(URL_OK, INIT())
     const env = s.calls[0]!.env!
-    for (const n of ['OPENAI_API_KEY', 'ROUTER_ANTHROPIC_API_KEY', 'ZAI_API_KEY', 'XAI_API_KEY', 'ROUTER_CUSTOM_API_KEYS', 'SSLKEYLOGFILE']) expect(env[n]).toBe('')
+    for (const n of ['OPENAI_API_KEY', 'ROUTER_ANTHROPIC_API_KEY', 'ZAI_API_KEY', 'XAI_API_KEY', 'OPENROUTER_API_KEY', 'ROUTER_CUSTOM_API_KEYS', 'SSLKEYLOGFILE']) expect(env[n]).toBe('')
     expect(env.HOME).toBe('/tmp/x')
     expect(JSON.stringify(env).includes(FAKE_KEY)).toBe(false)
   })

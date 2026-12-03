@@ -33,7 +33,7 @@ from urllib.parse import unquote, urlparse
 URL = 'https://api.anthropic.com/v1/messages?beta=true'
 BETA = re.compile(r'^auto-mode-classifier-\d{4}-\d{2}-\d{2}$')
 ALLOWED = {'data_flow', 'max_tokens', 'messages', 'metadata', 'model', 'stop_sequences', 'system', 'thinking'}
-PREFIX = re.compile(r'^(anthropic|openai|zai|xai|custom)(:|$)')
+PREFIX = re.compile(r'^(anthropic|openai|zai|xai|openrouter|custom)(:|$)')
 SHADOW = 'provider-router-shadow'
 CLASSIFIER_SYSTEM = 'You are a security monitor for autonomous AI coding agents.'
 
@@ -53,7 +53,7 @@ FLOW_BAD_KEYS = {'__proto__', 'constructor', 'prototype'}
 STRING_SHAPE = re.compile(r'^string:(\d+)$')
 # A router-prefixed id inside a key, as hooks/shadow.ts checks it (ID_IN_URL:
 # the colon is required, so a bare `openai` key is not one).
-ID_IN_TEXT = re.compile(r'(?:^|[^A-Za-z0-9_.-])(?:anthropic|openai|zai|xai|custom):')
+ID_IN_TEXT = re.compile(r'(?:^|[^A-Za-z0-9_.-])(?:anthropic|openai|zai|xai|openrouter|custom):')
 
 
 def flow_bounded(shape, depth, left):
@@ -200,6 +200,8 @@ def selftest():
         ('an upper-case key', flow(Session=node), False),
         ('a key starting with _', flow(_a='number'), False),
         ('a key constructor', flow(constructor='number'), False),
+        ('a bare openrouter name as a key', flow(openrouter='number'), True),
+        ('a key naming an openrouter id', flow(**{'x openrouter:a/b': 'number'}), False),
         ('an other leaf', flow(session='other'), False),
     ]
     bad = 0
@@ -225,7 +227,7 @@ def values_free(shape):
     if isinstance(shape, dict) and set(shape) == {'object'}:
         return isinstance(shape['object'], dict) and all(SHAPE_FIELD.match(k) and values_free(x) for k, x in shape['object'].items())
     return False
-PREFIXED_IN_URL = re.compile(r'(anthropic|openai|zai|xai|custom)(:|%3a)', re.I)
+PREFIXED_IN_URL = re.compile(r'(anthropic|openai|zai|xai|openrouter|custom)(:|%3a)', re.I)
 
 
 def schema_errors(r):

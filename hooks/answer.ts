@@ -124,6 +124,8 @@ export function providerSend(route: Route, cfg: Config, effort: string | number 
     if (!apiKey) return { ok: false, message: missingKeyMessage(route.provider) }
     return { ok: true, baseUrl: row.baseUrl, send: request => anthropicComplete(fetch, request, row, apiKey, secrets, effort) }
   }
+  // Replaced by the real dispatch (filter, effort fields) in a later task.
+  if (route.provider === 'openrouter') return { ok: false, message: missingKeyMessage('openrouter') }
   const t = targetFor(route, cfg)
   if (!t.ok) return { ok: false, message: t.message }
   return { ok: true, baseUrl: t.target.baseUrl, send: request => openaiComplete(fetch, request, effort, t.target, secrets) }
