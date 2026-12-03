@@ -178,9 +178,9 @@
 **Files:**
 - Modify: `hooks/limits.ts`, `hooks/limits.test.ts`
 
-- [ ] write failing tests: `windowFor('openrouter:anthropic/claude-sonnet-4.5')` = 200000; `maxOutputTokens('openrouter:z-ai/glm-4.6')` = 32768; `openrouter:z-ai/glm-4.5-air` window 128000; `openrouter:openai/gpt-5-chat` beats `openai/gpt-5`; `openrouter:x-ai/grok-4.20-x` 1000000 beats `grok-4`; unknown `openrouter:moonshotai/kimi-k2` → undefined window and `DEFAULT_MAX_TOKENS`; a `contextWindows` entry overrides a row
-- [ ] add the rows from Technical Details to `MODEL_LIMITS` (specific before general); update the header comment
-- [ ] run `npm test`, `npm run typecheck`, `npm run validate` - must pass before Task 6
+- [x] write failing tests: `windowFor('openrouter:anthropic/claude-sonnet-4.5')` = 200000; `maxOutputTokens('openrouter:z-ai/glm-4.6')` = 32768; `openrouter:z-ai/glm-4.5-air` window 128000; `openrouter:openai/gpt-5-chat` beats `openai/gpt-5`; `openrouter:x-ai/grok-4.20-x` 1000000 beats `grok-4`; unknown `openrouter:moonshotai/kimi-k2` → undefined window and `DEFAULT_MAX_TOKENS`; a `contextWindows` entry overrides a row
+- [x] add the rows from Technical Details to `MODEL_LIMITS` (specific before general); update the header comment
+- [x] run `npm test`, `npm run typecheck`, `npm run validate` - must pass before Task 6
 
 ### Task 6: `/providers` shows OpenRouter and its filter
 

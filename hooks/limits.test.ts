@@ -91,3 +91,41 @@ describe('windowFor', () => {
     expect(windowFor('custom:gw:glm-5.3', none)).toBeUndefined()
   })
 })
+
+describe('openrouter: limits', () => {
+  const none = new Map<string, number>()
+
+  test('families by prefix on the openrouter: id', () => {
+    expect(windowFor('openrouter:anthropic/claude-sonnet-4.5', none)).toBe(200000)
+    expect(maxOutputTokens('openrouter:anthropic/claude-sonnet-4.5')).toBe(64000)
+    expect(maxOutputTokens('openrouter:anthropic/claude-opus-4.1')).toBe(32000)
+    expect(windowFor('openrouter:anthropic/claude-fable-5', none)).toBe(1000000)
+    expect(maxOutputTokens('openrouter:anthropic/claude-fable-5')).toBe(128000)
+    expect(maxOutputTokens('openrouter:anthropic/claude-haiku-4.5')).toBe(64000)
+    expect(maxOutputTokens('openrouter:z-ai/glm-4.6')).toBe(32768)
+    expect(windowFor('openrouter:z-ai/glm-4.6', none)).toBe(200000)
+    expect(windowFor('openrouter:z-ai/glm-4.5-air', none)).toBe(128000)
+    expect(windowFor('openrouter:openai/gpt-5', none)).toBe(400000)
+    expect(windowFor('openrouter:openai/gpt-4.1-mini', none)).toBe(1047576)
+    expect(maxOutputTokens('openrouter:openai/gpt-4o')).toBe(16384)
+    expect(windowFor('openrouter:x-ai/grok-build-0.1', none)).toBe(256000)
+    expect(windowFor('openrouter:x-ai/grok-4.3', none)).toBe(1000000)
+  })
+
+  test('the specific row wins over the general one', () => {
+    expect(windowFor('openrouter:openai/gpt-5-chat', none)).toBe(128000)
+    expect(maxOutputTokens('openrouter:openai/gpt-5-chat')).toBe(16384)
+    expect(windowFor('openrouter:x-ai/grok-4.20-x', none)).toBe(1000000)
+    expect(windowFor('openrouter:x-ai/grok-4-fast', none)).toBe(500000)
+  })
+
+  test('unknown openrouter: models have no window and the default output limit', () => {
+    expect(windowFor('openrouter:moonshotai/kimi-k2', none)).toBeUndefined()
+    expect(maxOutputTokens('openrouter:moonshotai/kimi-k2')).toBe(DEFAULT_MAX_TOKENS)
+  })
+
+  test('a contextWindows entry overrides a row', () => {
+    const user = new Map([['openrouter:z-ai/glm-4.6', 100000]])
+    expect(windowFor('openrouter:z-ai/glm-4.6', user)).toBe(100000)
+  })
+})
