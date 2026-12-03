@@ -63,8 +63,8 @@ are in `README.md`; the engine behaviour the design depends on is in
   option wins, else the file's; the classifier is on only when no source says
   otherwise (a bad, unreadable or unchecked file is off). **The
   `openrouterProviders` filter fails closed** (`openrouterFilterOf`, header of
-  `config.ts`): an unreadable or never-read file, or a bad one with no earlier
-  good version, makes the filter `undetermined` even when no filter is set,
+  `config.ts`): an unreadable, bad or never-read file (an earlier good
+  version does not count) makes the filter `undetermined` even when no filter is set,
   and `openrouter:` requests are refused before anything is sent; a field that
   is not a list or has no valid entry is `undetermined` too. Only an absent
   field, `[]` or a missing file means no filter. Any change there needs a

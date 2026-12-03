@@ -179,7 +179,8 @@ combine:
 The file is re-read when it changes, without a restart or reload: the router
 checks its modification time at each routed step, at `/providers` and before
 it lets an auto-mode classifier request through. A file that turns bad later
-keeps its last good values, with the classifier off until it is fixed.
+keeps its last good values, with the classifier off and `openrouter:`
+requests refused (see [OpenRouter](#openrouter)) until it is fixed.
 `/providers` shows the file's path and state on its `config file:` line
 (`loaded`, `missing` or `error: ...`).
 
@@ -213,13 +214,17 @@ them as `provider.only`. Set it in the settings screen or in the
 - **The filter fails closed.** If a filter is set but cannot be determined,
   every `openrouter:` request is refused and nothing is sent. That covers a
   settings list with no valid entry, a file field that is not a list or has no
-  valid entry, and a config file that is bad or unreadable with no earlier
-  good version. It also covers the case where no filter is set at all while
-  the config file has not been read yet, or is broken with no earlier good
-  version, because the file might hold a filter. The refusal reads
+  valid entry, and a config file that is bad or unreadable. It also covers
+  the case where no filter is set at all while the config file has not been
+  read yet or is broken, because the file might hold a filter. An earlier
+  good version of a broken file does not count for the filter (unlike the
+  other lists, which keep their last good values). The refusal reads
   `openrouter filter undetermined: <reason>; requests are refused until it is
   resolved`. Fix the file (no restart needed) and the next request goes
   through.
+- **A missing file means no filter.** Deleting the config file removes the
+  filter it held: `openrouter:` requests then go to any host, unless the
+  settings list sets a filter.
 - `/providers` shows the filter in effect, see
   [The `/providers` command](#the-providers-command).
 
@@ -639,7 +644,7 @@ id anywhere); anything else is refused, and auto mode fails closed.
 | `unknown custom endpoint "x"` | the name in `custom:<name>:` must match a `customEndpoints` entry |
 | `malformed model id "..."` | a prefix with nothing after it: use `<prefix>:<model>` or `custom:<name>:<model>` |
 | `the conversation so far is not known to the router` | Claude Code was resumed or restarted mid-conversation (a plugin reload alone no longer causes it), or the history cannot be rebuilt: run `/clear` or `/compact` |
-| `/providers` shows `config file: ... (error: ...)` | the config file is not valid JSON or cannot be read: fix it (no restart needed); until then the last good values apply and the classifier is off |
+| `/providers` shows `config file: ... (error: ...)` | the config file is not valid JSON or cannot be read: fix it (no restart needed); until then the last good values apply, the classifier is off and `openrouter:` requests are refused |
 | a config file option has no effect | a non-empty list in the settings screen or a settings file wins; clear it there, or check `/providers` for a warning |
 | `routing is off: this plugin saw no engine request ...` | an organization guard may hide requests from the plugin (see [Limits](#limits)); without a guard, run a step on an unprefixed model or restart |
 | `<model> is temporarily unavailable, so auto mode cannot determine the safety of <tool>` | classifier requests are refused: `autoModeClassifier` is `false` (in the settings or the config file), the config file is bad, the session runs behind `ANTHROPIC_BASE_URL`, or the plugin is older than Claude Code 2.1.332's classifier format; leave auto mode, turn the option on, fix the file or update the plugin |

@@ -20,10 +20,11 @@
 // ignored with a warning, unknown fields warn.
 //
 // The openrouterProviders filter fails closed (openrouterFilterOf): an option
-// wins; else a never-read file, or a bad one with no earlier good version,
-// or a field that is not a list or has no valid entry, is `undetermined`
-// (openrouter: requests refused), never `none`. Only an absent field, `[]`,
-// a missing file or no tracked file means no filter.
+// wins; else a never-read file, or a bad one (an earlier good version's
+// filter is not kept, unlike the lists above), or a field that is not a list
+// or has no valid entry, is `undetermined` (openrouter: requests refused),
+// never `none`. Only an absent field, `[]`, a missing file (deleting the file
+// removes its filter) or no tracked file means no filter.
 //
 // Key values never appear in warnings or messages; file errors never quote
 // the file's text.
@@ -385,7 +386,8 @@ export function normalizeProviderSlugs(items: readonly unknown[], label: string,
 
 // The openrouterProviders filter; fails closed (rules in the header).
 // 1. A non-empty option is normalized; no valid entry is `undetermined`.
-// 2. Else a never-read file, or a bad one with no good version, is `undetermined`.
+// 2. Else a never-read file, or a bad one (even after a good version), is
+//    `undetermined`; a missing file is `none`.
 // 3. Else a file field that is present: not a list, or non-empty with no valid
 //    entry, is `undetermined`; `[]` is `none`; otherwise `only`.
 // 4. Else `none`.
@@ -399,7 +401,8 @@ export function openrouterFilterOf(options: Options, file: ConfigFile | undefine
   if (own.length > 0) return resolve(own, 'openrouterProviders', 'every openrouterProviders entry is invalid')
   if (!file) return { kind: 'none' }
   if (file.status === 'unread') return { kind: 'undetermined', reason: 'config file not read yet' }
-  if (file.status === 'error' && !file.good) return { kind: 'undetermined', reason: 'config file unreadable' }
+  // As strict as the classifier rule: an earlier good version never decides.
+  if (file.status === 'error') return { kind: 'undetermined', reason: 'config file unreadable' }
   const fields = file.status === 'missing' ? undefined : file.good?.fields
   if (!fields || !('openrouterProviders' in fields)) return { kind: 'none' }
   const raw = fields.openrouterProviders

@@ -594,22 +594,32 @@ describe('openrouterProviders filter', () => {
     undetermined((await fileConfig(json({ openrouterProviders: [1] }), EMPTY)).cfg)
   })
 
-  test('a bad file after a good one keeps the good values filter', async () => {
-    const f = fakeFs({ HOME }, { [PATH]: { text: json({ openrouterProviders: ['openai'] }), mtimeMs: 1 } })
-    const file = newConfigFile()
-    await reloadFileIfChanged(f.$, file)
-    f.files[PATH] = { text: '{ broken', mtimeMs: 2 }
-    await reloadFileIfChanged(f.$, file)
-    expect(file.status).toBe('error')
-    expect((await loadConfig(f.$, EMPTY, file)).openrouterFilter).toEqual(only('openai'))
+  test('fail closed: a bad file after a good one is undetermined, whatever the good version held', async () => {
+    for (const good of [{ openrouterProviders: ['openai'] }, { contextWindows: [] }, { openrouterProviders: [] }]) {
+      const f = fakeFs({ HOME }, { [PATH]: { text: json(good), mtimeMs: 1 } })
+      const file = newConfigFile()
+      await reloadFileIfChanged(f.$, file)
+      expect((await loadConfig(f.$, EMPTY, file)).openrouterFilter.kind).not.toBe('undetermined')
+      // E.g. a trailing comma typed while adding the field.
+      f.files[PATH] = { text: '{ "openrouterProviders": ["zai"], }', mtimeMs: 2 }
+      await reloadFileIfChanged(f.$, file)
+      expect(file.status).toBe('error')
+      expect(file.good).toBeDefined()
+      const cfg = await loadConfig(f.$, EMPTY, file)
+      undetermined(cfg)
+      expect((cfg.openrouterFilter as any).reason).toContain('unreadable')
+      // An option still decides.
+      expect((await loadConfig(f.$, { ...EMPTY, openrouterProviders: ['x-ai'] }, file)).openrouterFilter).toEqual(only('x-ai'))
+    }
   })
 
-  test('a file that goes missing after a good one: none', async () => {
+  test('a file that goes missing after a good one: none (deleting the file removes its filter)', async () => {
     const f = fakeFs({ HOME }, { [PATH]: { text: json({ openrouterProviders: ['openai'] }), mtimeMs: 1 } })
     const file = newConfigFile()
     await reloadFileIfChanged(f.$, file)
     delete f.files[PATH]
     await reloadFileIfChanged(f.$, file)
+    expect(file.status).toBe('missing')
     expect((await loadConfig(f.$, EMPTY, file)).openrouterFilter).toEqual({ kind: 'none' })
   })
 })
