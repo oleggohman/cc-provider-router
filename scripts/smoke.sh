@@ -7,17 +7,21 @@
 #   ZAI_API_KEY               -> zai:<id>
 #   OPENAI_API_KEY            -> openai:<id>
 #   XAI_API_KEY               -> xai:<id>
+#   OPENROUTER_API_KEY        -> openrouter:<vendor>/<model> (key from env only,
+#                                never --settings)
 #   SMOKE_CUSTOM_URL          -> custom:<name>:<id> (OpenAI-compatible base URL,
 #                                e.g. http://host:4000/v1); key, if any, via
 #                                ROUTER_CUSTOM_API_KEYS="<name>=<key>"
 # Optional: SMOKE_ANTHROPIC_MODEL, SMOKE_ZAI_MODEL (default glm-5.3; glm-5.4
 #   also works), SMOKE_OPENAI_MODEL,
-#   SMOKE_XAI_MODEL, SMOKE_CUSTOM_NAME (default smoke), SMOKE_CUSTOM_MODEL (required with the URL),
+#   SMOKE_XAI_MODEL, SMOKE_OPENROUTER_MODEL (default z-ai/glm-4.6),
+#   SMOKE_OPENROUTER_PROVIDERS (comma-separated hosts for openrouterProviders,
+#   default z-ai), SMOKE_CUSTOM_NAME (default smoke), SMOKE_CUSTOM_MODEL (required with the URL),
 #   SMOKE_MAIN_MODEL (main-on-subscription model for the subagent cases and
 #   the switch case's middle turn; default: your default model, `haiku` for
 #   switch), SMOKE_CASES (space-separated subset of: main turns switch sub
 #   parallel background errors; default all), SMOKE_ONLY (space-separated
-#   provider labels to run, e.g. "zai custom"), SMOKE_TIMEOUT (seconds per
+#   provider labels to run, e.g. "zai openrouter custom"), SMOKE_TIMEOUT (seconds per
 #   session, default 600), SMOKE_KEEP=1 keeps the output dir.
 # Needs claude, jq and timeout (GNU coreutils; gtimeout on macOS via
 # `brew install coreutils`). Transcripts are read from
@@ -53,6 +57,8 @@ ANTHROPIC_MODEL="${SMOKE_ANTHROPIC_MODEL:-claude-haiku-5-5}"
 ZAI_MODEL="${SMOKE_ZAI_MODEL:-glm-5.3}"
 OPENAI_MODEL="${SMOKE_OPENAI_MODEL:-gpt-5-mini}"
 XAI_MODEL="${SMOKE_XAI_MODEL:-grok-4.7}"
+OPENROUTER_MODEL="${SMOKE_OPENROUTER_MODEL:-z-ai/glm-4.6}"
+OPENROUTER_PROVIDERS="${SMOKE_OPENROUTER_PROVIDERS:-z-ai}"
 CUSTOM_NAME="${SMOKE_CUSTOM_NAME:-smoke}"
 CUSTOM_URL="${SMOKE_CUSTOM_URL:-}"
 CUSTOM_MODEL="${SMOKE_CUSTOM_MODEL:-}"
@@ -77,6 +83,7 @@ PROVIDERS=()
 [ -n "${ZAI_API_KEY:-}" ] && PROVIDERS+=("zai zai:$ZAI_MODEL") || skip zai "ZAI_API_KEY not set"
 [ -n "${OPENAI_API_KEY:-}" ] && PROVIDERS+=("openai openai:$OPENAI_MODEL") || skip openai "OPENAI_API_KEY not set"
 [ -n "${XAI_API_KEY:-}" ] && PROVIDERS+=("xai xai:$XAI_MODEL") || skip xai "XAI_API_KEY not set"
+[ -n "${OPENROUTER_API_KEY:-}" ] && PROVIDERS+=("openrouter openrouter:$OPENROUTER_MODEL") || skip openrouter "OPENROUTER_API_KEY not set"
 if [ -n "$CUSTOM_URL" ] && [ -n "$CUSTOM_MODEL" ]; then
   PROVIDERS+=("custom custom:$CUSTOM_NAME:$CUSTOM_MODEL")
 else
@@ -94,11 +101,13 @@ fi
 
 # Plugin options for a --plugin-dir run (`name@inline` in pluginConfigs).
 SETTINGS="$OUT/settings.json"
-if [ -n "$CUSTOM_URL" ]; then
-  jq -n --arg e "$CUSTOM_NAME=$CUSTOM_URL" '{pluginConfigs: {"provider-router@inline": {options: {customEndpoints: [$e]}}}}' >"$SETTINGS"
-else
-  echo '{}' >"$SETTINGS"
-fi
+# Only non-secret options go here: custom endpoints and the OpenRouter host
+# filter. Keys are read from the environment.
+jq -n --arg e "$CUSTOM_NAME=$CUSTOM_URL" --arg u "$CUSTOM_URL" \
+  --arg o "${OPENROUTER_API_KEY:+$OPENROUTER_PROVIDERS}" '
+  {} | (if $u != "" then .customEndpoints = [$e] else . end)
+     | (if $o != "" then .openrouterProviders = ($o | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) else . end)
+  | {pluginConfigs: {"provider-router@inline": {options: .}}}' >"$SETTINGS"
 
 # One subagent definition per provider, from the example agents (body and
 # tools), with the model under test and Bash only.

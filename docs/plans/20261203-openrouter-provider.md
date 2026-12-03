@@ -197,9 +197,9 @@
 **Files:**
 - Modify: `scripts/smoke.sh`
 
-- [ ] add a case run only when env `OPENROUTER_API_KEY` is set (`SMOKE_OPENROUTER_MODEL`, default `z-ai/glm-4.6`); the key comes from env only, never `--settings`; pass only `openrouterProviders` (from `SMOKE_OPENROUTER_PROVIDERS`, default `z-ai`) via `--settings`; skipped with a message otherwise; update the header comment and `SMOKE_ONLY` labels
-- [ ] run `bash -n scripts/smoke.sh`, then `env -u ROUTER_ANTHROPIC_API_KEY -u ZAI_API_KEY -u OPENAI_API_KEY -u XAI_API_KEY -u OPENROUTER_API_KEY -u SMOKE_CUSTOM_URL scripts/smoke.sh` to confirm every case skips cleanly (no network)
-- [ ] run `npm test` - must pass before Task 8
+- [x] add a case run only when env `OPENROUTER_API_KEY` is set (`SMOKE_OPENROUTER_MODEL`, default `z-ai/glm-4.6`); the key comes from env only, never `--settings`; pass only `openrouterProviders` (from `SMOKE_OPENROUTER_PROVIDERS`, default `z-ai`) via `--settings`; skipped with a message otherwise; update the header comment and `SMOKE_ONLY` labels
+- [x] run `bash -n scripts/smoke.sh`, then `env -u ROUTER_ANTHROPIC_API_KEY -u ZAI_API_KEY -u OPENAI_API_KEY -u XAI_API_KEY -u OPENROUTER_API_KEY -u SMOKE_CUSTOM_URL scripts/smoke.sh` to confirm every case skips cleanly (no network)
+- [x] run `npm test` - must pass before Task 8
 
 ### Task 8: Verify acceptance criteria
 - [ ] verify all Overview requirements: prefix, key, filter in `/config` and file, fail-closed cases, effort, thinking rule, limits, `/providers`
