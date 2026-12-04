@@ -116,11 +116,11 @@ Nothing is ever sent to any host; every other rule 2 refusal stays.
 **Files:**
 - Modify: `hooks/register.ts`, `hooks/register.test.ts`, `hooks/answer.ts` (export `outboundRefusal`), `hooks/secrets.test.ts`, `hooks/providers-command.ts` (counter line), its test
 
-- [ ] test (plugin level): the `/model` shape for `openrouter:amazon/ergo-1.0` with a key and `openrouterModels: amazon` → 200; `openrouter:z-ai/glm-5.4` → 400 naming `openrouterModels`; no key → 400 naming the key; undetermined filter → 400; `openrouter:provider-router-shadow`, `custom:gw:provider-router-shadow`, a custom endpoint URL naming the shadow → 400; malformed id → 400 with the `ID_FORMS` text; zero network in all
-- [ ] test (`secrets.test.ts`): a 400 from a custom-endpoint or filter reason carries no configured key
-- [ ] implement `modelCheck` (top-level; malformed, `providerSend`, `outboundRefusal`, sanitize/redact), wired into `ShadowOptions` in the `http.fetch` hook's closure as `classifierAllowed` is
-- [ ] `/providers` shadow line shows `model checks` (`ShadowCounters.modelChecks` optional, read as 0); test
-- [ ] run tests, curl integration, tsc, validate
+- [x] test (plugin level): the `/model` shape for `openrouter:amazon/ergo-1.0` with a key and `openrouterModels: amazon` → 200; `openrouter:z-ai/glm-5.4` → 400 naming `openrouterModels`; no key → 400 naming the key; undetermined filter → 400; `openrouter:provider-router-shadow`, `custom:gw:provider-router-shadow`, a custom endpoint URL naming the shadow → 400; malformed id → 400 with the `ID_FORMS` text; zero network in all
+- [x] test (`secrets.test.ts`): a 400 from a custom-endpoint or filter reason carries no configured key
+- [x] implement `modelCheck` (top-level; malformed, `providerSend`, `outboundRefusal`, sanitize/redact), wired into `ShadowOptions` in the `http.fetch` hook's closure as `classifierAllowed` is
+- [x] `/providers` shadow line shows `model checks` (`ShadowCounters.modelChecks` optional, read as 0); test
+- [x] run tests, curl integration, tsc, validate
 
 ### Task 3: Model-switch checks (requested by the user)
 **Files:**

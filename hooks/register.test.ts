@@ -754,6 +754,108 @@ describe('the config file, through the registered hooks', () => {
       expect(cut.disk.entry!.text.length).toBe(12)
     })
   })
+
+  // The `/model` test request (shadow.ts, isModelCheckRequest) through the
+  // registered hook: answered from the router's own routing rules, never sent.
+  describe('the /model check', () => {
+    const FAKE_KEY = 'ORKEYmodelcheck0123'
+    const checkEv = (model: string) => ({
+      url: SHADOW_URL,
+      init: {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-claude-code-session-id': 'sess-1', 'anthropic-beta': 'claude-code-20250219,claude-code-side-query-2026-09-29' },
+        body: JSON.stringify({
+          data_flow: { session: { type: 'session', id: '00000000-0000-4000-8000-000000000001' } },
+          max_tokens: 1,
+          messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi', cache_control: { type: 'ephemeral' } }] }],
+          metadata: { user_id: 'u' },
+          model,
+          system: [{ type: 'text', text: 'x-anthropic-billing-header: cc_version=2.1.334;' }],
+        }),
+      },
+    })
+
+    async function check(model: string, file: Record<string, unknown> | string | undefined, vars: Record<string, string> = { OPENROUTER_API_KEY: FAKE_KEY }, which: 'hook' | 'failed' = 'hook') {
+      resetShadow()
+      const hooks = registeredAll()
+      const text = file === undefined ? undefined : typeof file === 'string' ? file : JSON.stringify(file)
+      const f = file$(text === undefined ? undefined : { text, mtimeMs: 1 }, vars)
+      const net = network()
+      const out: any = await (which === 'hook' ? hooks('http.fetch').hook(f.$, checkEv(model), net.next) : hooks('http.fetch').failed(undefined, checkEv(model), net.next))
+      // Zero network: neither the engine's fetch nor `$.http.fetch` was called.
+      expect(net.calls.length).toBe(0)
+      expect(f.calls.fetch).toBe(0)
+      return { out, f }
+    }
+    const reason = (out: any) => JSON.parse(out.value.text).error.message as string
+
+    test('a routable id is answered 200 and counted', async () => {
+      const { out } = await check('openrouter:amazon/ergo-1.0', { openrouterModels: ['amazon'] })
+      expect(status(out)).toBe(200)
+      expect(JSON.parse(out.value.text).model).toBe('openrouter:amazon/ergo-1.0')
+      expect(shadowStats().modelChecks).toBe(1)
+    })
+
+    test('a model outside openrouterModels is refused naming openrouterModels', async () => {
+      const { out } = await check('openrouter:z-ai/glm-5.4', { openrouterModels: ['amazon'] })
+      expect(status(out)).toBe(400)
+      expect(reason(out)).toContain('openrouterModels')
+      expect(shadowStats().modelChecks).toBe(0)
+    })
+
+    test('no key is refused naming the key', async () => {
+      const { out } = await check('openrouter:amazon/ergo-1.0', { openrouterModels: ['amazon'] }, {})
+      expect(status(out)).toBe(400)
+      expect(reason(out)).toContain('OPENROUTER_API_KEY')
+    })
+
+    test('an undetermined filter is refused', async () => {
+      const { out } = await check('openrouter:amazon/ergo-1.0', { openrouterProviders: 'not a list' })
+      expect(status(out)).toBe(400)
+      expect(reason(out)).toContain('undetermined')
+    })
+
+    test('an unreadable config file is refused as undetermined', async () => {
+      const { out } = await check('openrouter:amazon/ergo-1.0', '{ nope')
+      expect(status(out)).toBe(400)
+      expect(reason(out)).toContain('undetermined')
+    })
+
+    test('the shadow model as a routed id, or in a custom endpoint URL, is refused', async () => {
+      const cases: [string, Record<string, unknown> | undefined][] = [
+        ['openrouter:provider-router-shadow', undefined],
+        ['custom:gw:provider-router-shadow', { customEndpoints: ['gw=https://gw.example/v1'] }],
+        ['custom:gw:m', { customEndpoints: ['gw=https://gw.example/provider-router-shadow'] }],
+      ]
+      for (const [model, file] of cases) {
+        const { out } = await check(model, file)
+        expect(status(out), model).toBe(400)
+        expect(reason(out), model).toContain('shadow')
+      }
+      expect(shadowStats().modelChecks).toBe(0)
+    })
+
+    test('an unknown custom endpoint is refused, a known one answered', async () => {
+      const bad = await check('custom:nope:m', { customEndpoints: ['gw=https://gw.example/v1'] })
+      expect(status(bad.out)).toBe(400)
+      expect(reason(bad.out)).toContain('nope')
+      const good = await check('custom:gw:m', { customEndpoints: ['gw=https://gw.example/v1'] })
+      expect(status(good.out)).toBe(200)
+    })
+
+    test('a malformed id is refused with the id forms', async () => {
+      const { out } = await check('custom:gw', undefined)
+      expect(status(out)).toBe(400)
+      expect(reason(out)).toContain('malformed model id "custom:gw"')
+      expect(reason(out)).toContain('custom:<name>:<id>')
+    })
+
+    test('the .catch never answers a check: it refuses', async () => {
+      const { out } = await check('openrouter:amazon/ergo-1.0', { openrouterModels: ['amazon'] }, undefined, 'failed')
+      expect(status(out)).toBe(400)
+      expect(shadowStats().modelChecks).toBe(0)
+    })
+  })
 })
 
 test('/providers shows the autoModeClassifier option and the classifier counters', { options: { autoModeClassifier: false } }, async ($, on) => {

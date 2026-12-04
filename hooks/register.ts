@@ -4,7 +4,7 @@
 // the provider's reply, then the delivery decision.
 
 import type { Register } from 'claude-code'
-import { answerShadow, providerSend, type AnswerJob } from './answer.ts'
+import { answerShadow, outboundRefusal, providerSend, type AnswerJob } from './answer.ts'
 import { DEFAULT_TIMEOUT_MS, type Fetch, type FetchSide, type Sleep } from './call.ts'
 import type { Reply } from './chunks.ts'
 import {
@@ -39,6 +39,7 @@ import {
   type OpenedShadow,
   type ShadowError,
   type ShadowHandler,
+  type ModelCheck,
   type ShadowOptions,
   type ShadowStepEvent,
 } from './shadow.ts'
@@ -211,6 +212,31 @@ async function classifierAllowed($: any, options: Parameters<Register>[1], cache
   }
 }
 
+// shadow.ts's model check for a config: whether the router could route
+// `model`, from the same rules a routed step applies (key, custom endpoint,
+// host and model filters, the shadow model). Nothing is ever sent:
+// providerSend only builds its adapter closure, and `send` is never called;
+// the fetch handed to it rejects as a guard against a later change. A message
+// leaves redacted.
+export function modelCheckOf(model: string, cfg: Config): ModelCheck {
+  const secrets = secretsOf(cfg)
+  const no = (message: string): ModelCheck => ({ ok: false, message: sanitize(message, secrets) })
+  const kind = classifyModel(model)
+  if (kind.kind === 'malformed') return no(`malformed model id "${model}": use ${ID_FORMS}`)
+  if (kind.kind !== 'route') return no(`${model} is not a routed model id`)
+  const never: Fetch = () => Promise.reject(new Error('model check: nothing is sent'))
+  const target = providerSend(kind.route, cfg, undefined, never)
+  if (!target.ok) return no(target.message)
+  const refusal = outboundRefusal(kind.route, target.baseUrl)
+  return refusal ? no(refusal) : { ok: true }
+}
+
+// The model check with the config as a routed step sees it (file re-checked
+// by mtime, bounded). A throw is the plain refusal in shadow.ts.
+async function modelCheck($: any, options: Parameters<Register>[1], cache: ConfigCache, shadowOptions: ShadowOptions, model: string): Promise<ModelCheck> {
+  return modelCheckOf(model, await freshConfig($, options, cache, shadowOptions))
+}
+
 // The provider transport this module load uses: curl when `curl --version`
 // runs (checked once, cached in `transport`), else `$.http.fetch`.
 async function transportOf($: any, transport: TransportCache, signal?: AbortSignal): Promise<TransportKind> {
@@ -258,7 +284,7 @@ export const register: Register = (on, options) => {
   // Fail closed: a guard that fails is otherwise skipped and the request goes on.
   // A captured request's handler gets this hook's provider transport.
   on('http.fetch', async ($, e, next) => {
-    const opts: ShadowOptions = { autoModeClassifier: shadowOptions.autoModeClassifier, classifierAllowed: () => classifierAllowed($, options, cache, shadowOptions) }
+    const opts: ShadowOptions = { autoModeClassifier: shadowOptions.autoModeClassifier, classifierAllowed: () => classifierAllowed($, options, cache, shadowOptions), modelCheck: m => modelCheck($, options, cache, shadowOptions, m) }
     return shadowFetch(e, next, opts, () => fetchSide($, next.signal, transport, cache, options)) as any
   }).catch((_$, e, next) => shadowFetchFailed(e, next, shadowOptions) as any)
 

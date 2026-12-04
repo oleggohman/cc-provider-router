@@ -89,7 +89,7 @@ function urlNamesShadow(url: string): boolean {
 }
 
 // Why a call to this route and endpoint must not be sent, if it must not.
-function outboundRefusal(route: Route, baseUrl: string): string | undefined {
+export function outboundRefusal(route: Route, baseUrl: string): string | undefined {
   if (route.model === SHADOW_MODEL) return `refused: the routed model id names the shadow model (${SHADOW_MODEL}), which is never sent`
   if (urlNamesShadow(baseUrl)) return `refused: the endpoint URL names the shadow model (${SHADOW_MODEL}), which is never sent`
   return undefined

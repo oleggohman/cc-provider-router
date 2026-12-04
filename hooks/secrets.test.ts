@@ -4,7 +4,7 @@ import { providerSend } from './answer.ts'
 import { KEY_SOURCES, loadConfig, missingKeyMessage, newConfigFile, reloadFileIfChanged, secretsOf } from './config.ts'
 import { localError, providerError } from './errors.ts'
 import { listModels, providersCommand, statusText } from './providers-command.ts'
-import { routedStep } from './register.ts'
+import { modelCheckOf, routedStep } from './register.ts'
 import { resetShadow, shadowStats } from './shadow.ts'
 import { curlFetch, type Spawn, type SpawnChunk, type SpawnRequest } from './transport.ts'
 import { drain, engine, provider, sleeper, step } from '../tests/harness.ts'
@@ -238,6 +238,16 @@ describe('no key value in any output', () => {
       await drain(routedStep(step('custom:nope:x'), engine().next, { provider: 'custom', name: 'nope', model: 'x' }, c, io, new Map())),
     ]
     assertClean('missing key', outputs)
+  })
+
+  test('model check reasons: a custom endpoint URL or filter reason carries no key', async () => {
+    const withKey = `gw=https://u:${KEYS.gw}@gw.example/v1/provider-router-shadow`
+    const c = await loadConfig(env, { ...OPTIONS, openrouterApiKey: KEYS.openrouter, customEndpoints: [withKey, `gw2=http://gw.example/${KEYS.gw}`], openrouterModels: [`only-${KEYS.openrouter}`] })
+    const outputs: unknown[] = []
+    for (const model of ['custom:gw:m', 'custom:gw2:m', `custom:gw2:${KEYS.gw}`, `openrouter:${KEYS.openrouter}/x`, 'openrouter:amazon/x', 'openrouter:provider-router-shadow']) {
+      outputs.push(modelCheckOf(model, c))
+    }
+    assertClean('model check', outputs)
   })
 
   test('/providers status and model listing, including errors echoing the key', async () => {

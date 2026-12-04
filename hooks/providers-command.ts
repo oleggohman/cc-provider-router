@@ -17,7 +17,7 @@ export type ListFetch = (url: string, init: { method: 'GET'; headers: Record<str
 // `blind`: the shadow circuit breaker is set (shadow.ts), routing is off.
 // The classifier counts: requests the autoModeClassifier predicate passed and
 // refused (shadow.ts); absent counts read as 0.
-export type ShadowCounters = { shadowLeaks: number; shadowRefused: number; classifierPassed?: number; classifierRefused?: number; blind?: boolean }
+export type ShadowCounters = { shadowLeaks: number; shadowRefused: number; classifierPassed?: number; classifierRefused?: number; modelChecks?: number; blind?: boolean }
 
 // A built-in provider (`keyed`) needs a key; a custom endpoint may run
 // without one. `anthropic` rows carry their auth header kind.
@@ -73,7 +73,7 @@ export function statusText(cfg: Config, stats: ShadowCounters, transport?: Trans
   if (cfg.file) lines.push(configFileLine(cfg.file))
   lines.push(`autoModeClassifier: ${cfg.autoModeClassifier ? 'on' : 'off (auto mode refuses its classifier requests once a routed step ran, or before any step)'}`)
   lines.push(`classifier requests: passed ${stats.classifierPassed ?? 0}, refused ${stats.classifierRefused ?? 0}`)
-  lines.push(`shadow: shadowLeaks ${stats.shadowLeaks}, shadowRefused ${stats.shadowRefused}`)
+  lines.push(`shadow: shadowLeaks ${stats.shadowLeaks}, shadowRefused ${stats.shadowRefused}, model checks ${stats.modelChecks ?? 0}`)
   if (stats.blind) lines.push("routing is off: this plugin saw no engine request for a routed step (an organization guard may hide Claude Code's requests); it resumes once the plugin sees a Claude Code request, or restart Claude Code")
   for (const w of cfg.warnings) lines.push(`warning: ${w}`)
   lines.push('Run /providers models to list each provider\'s models.')

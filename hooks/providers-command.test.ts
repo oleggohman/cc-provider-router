@@ -40,6 +40,11 @@ describe('statusText', () => {
     expect(t).not.toContain(OA)
   })
 
+  test('the shadow line shows model checks, read as 0 when absent', () => {
+    expect(statusText(cfg({}), STATS)).toContain('model checks 0')
+    expect(statusText(cfg({}), { ...STATS, modelChecks: 3 })).toContain('model checks 3')
+  })
+
   test('the circuit breaker: shown when routing is off, absent otherwise', () => {
     expect(statusText(cfg({}), { ...STATS, blind: true })).toContain('routing is off')
     expect(statusText(cfg({}), { ...STATS, blind: false })).not.toContain('routing is off')
