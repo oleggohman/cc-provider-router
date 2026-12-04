@@ -44,13 +44,10 @@ are in `README.md`; the engine behaviour the design depends on is in
   marketplace rejects one), copied into place by `scripts/observer-plugin.sh`.
 - `scripts/smoke.sh`: live smoke tests. `scripts/automode-check.sh`: local
   auto-mode check (mock provider). `scripts/model-switch-check.sh`: local
-  `/model` switch check (mock provider; saves and restores `model` in
-  `~/.claude/settings.json`). `scripts/lib/model-guard.sh`: that save and
-  restore, sourced by both (one lock, a backup that outlives a killed run and that
-  a later run never restores or deletes by itself: exit 2, or
-  `MODEL_GUARD_RECOVER=1`,
-  the file replaced by a rename, never written in place; rules in its header; self-test `scripts/model-guard-test.sh`, temp files
-  only). `scripts/probes/`: engine-fact probes, among
+  `/model` switch check (mock provider, print-mode sessions; like the
+  smoke it never writes the user's settings and only verifies, read-only,
+  that `model` in `~/.claude/settings.json` is the same after the run).
+  `scripts/probes/`: engine-fact probes, among
   them `scripts/probes/model-check-probe/` (records and answers the `/model`
   check; manifest `manifest.json`, copied into place by
   `scripts/model-check-probe.sh`, like the observer's).
@@ -248,8 +245,7 @@ Run sequentially, never in parallel (also `npm test`, `npm run typecheck`,
 
 ```bash
 claude plugin test .                                                       # unit tests
-node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/curl-integration.mts  # real-curl checks
-scripts/model-guard-test.sh                                                # the model-setting guard, temp files only (npm test runs all three)
+node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/curl-integration.mts  # real-curl checks (npm test runs both)
 npm_config_cache="$TMPDIR/npm-cache" npx -y -p typescript@5.6.3 tsc -p .   # type check (exit 0)
 claude plugin validate .                                                   # manifest + hooks
 scripts/automode-check.sh                                                  # auto mode vs the mock provider (classifier requests on the subscription)

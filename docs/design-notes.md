@@ -627,8 +627,9 @@ rejecting `modelCheck` is the plain refusal. The `http.fetch` hook's `.catch`
 never answers a model check and never evaluates the predicate; it refuses the
 recorded shape.
 
-Live results (this version; `scripts/model-switch-check.sh`, and by hand on
-OpenRouter):
+Live results (this version; interactive sessions driven through a pty, and by
+hand on OpenRouter; `scripts/model-switch-check.sh` now repeats the four
+cases in print mode):
 
 - not routed to routed: `Set model to <id>`, the next prompt is answered by
   the provider; the id is saved as the default `model` in
@@ -662,14 +663,21 @@ test request for an id it does not know? Answer: yes, the same request.
   routed id, switches to `haiku` and back. The engine checks the id on the
   way back too, although the session started on it: a live run on OpenRouter
   (2026-12-04) showed `model checks 1` after that sequence, and the
-  interactive `switch-out-and-back` case shows the same. The smoke case
-  asserts it (`switch-plain-model-check`: `model checks` > 0 in `/providers`),
-  so it does cover the check; `scripts/model-switch-check.sh` covers the
-  interactive session.
-- Since print mode does not save the model, the smoke's guard on the `model`
-  setting (`scripts/lib/model-guard.sh`) has nothing to put back today; it is
-  there for an engine release that starts saving it, and for the lock it
-  shares with `scripts/model-switch-check.sh`.
+  `switch-out-and-back` case of `scripts/model-switch-check.sh` shows the
+  same, interactively and in print mode. The smoke case asserts it
+  (`switch-plain-model-check`: `model checks` > 0 in `/providers`), so it
+  does cover the check.
+- `scripts/model-switch-check.sh` runs its four cases in print mode too
+  (switch in, routed to routed, out and back, refused): each switch prints
+  ``Set model to `<id>` for this session only``, the refusal prints the
+  router's reason with `model not changed`, and `model checks` is 1 (0 with
+  `shadowRefused 1` for the refusal).
+- Since print mode does not save the model, both `scripts/smoke.sh` and
+  `scripts/model-switch-check.sh` run in print mode and never write the user's
+  settings. Each only verifies, read-only, that `model` in
+  `~/.claude/settings.json` is the same after the run as before it, and exits
+  3 with both values when it is not (an engine release that starts saving it
+  in print mode would show up there).
 
 ## Test-kit notes
 
