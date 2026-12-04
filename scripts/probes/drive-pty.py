@@ -87,13 +87,19 @@ def run(cwd, log, total, steps, args):
                     pass
                 i += 1
     finally:
-        with open(log, 'wb') as f:
-            f.write(buf)
-        stop(pid, fd)
+        # The child is stopped whatever the log write does.
+        try:
+            with open(log, 'wb') as f:
+                f.write(buf)
+        finally:
+            stop(pid, fd)
 
 
 def stop(pid, fd):
     """Ends the child and waits until it is gone: SIGTERM, SIGKILL after 10 s."""
+    # A second Ctrl-C or SIGTERM must not cut this short and leave the child.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     for sig, limit in ((signal.SIGTERM, 10.0), (signal.SIGKILL, 5.0)):
         try:
             os.kill(pid, sig)
