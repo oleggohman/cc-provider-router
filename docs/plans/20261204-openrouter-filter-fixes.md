@@ -205,11 +205,11 @@ Fix: split multi-value strings everywhere; list real ids; add a separate
 **Files:**
 - Modify: `hooks/providers-command.ts`, `hooks/providers-command.test.ts`
 
-- [ ] test: `openrouterModels: amazon` shows only `openrouter:amazon/...` with header `N of M models (models: amazon)`; undetermined → not listed, no fetch
-- [ ] test: host filter `amazon` with a providers list lacking it prints the warning with hints `amazon-bedrock, amazon-nova`; `amazon-bedrock` prints none; fetch failure or timeout prints nothing extra; init has no auth header, URL no key, called at most once; nothing else from the body printed
-- [ ] test: host filter set, `openrouterModels` unset → the "no longer narrows the list" line
-- [ ] implement
-- [ ] run tests - must pass before next task
+- [x] test: `openrouterModels: amazon` shows only `openrouter:amazon/...` with header `N of M models (models: amazon)`; undetermined → not listed, no fetch
+- [x] test: host filter `amazon` with a providers list lacking it prints the warning with hints `amazon-bedrock, amazon-nova`; `amazon-bedrock` prints none; fetch failure or timeout prints nothing extra; init has no auth header, URL no key, called at most once; nothing else from the body printed
+- [x] test: host filter set, `openrouterModels` unset → the "no longer narrows the list" line
+- [x] implement
+- [x] run tests - must pass before next task
 
 ### Task 6: `/providers config` for both filters
 **Files:**

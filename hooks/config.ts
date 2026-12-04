@@ -441,7 +441,7 @@ function listSource(options: Options, field: 'customEndpoints' | 'contextWindows
 
 // A provider slug as OpenRouter writes it (`z-ai`, `deepinfra/fp8`), at most
 // 64 characters.
-const SLUG_RE = /^[a-z0-9._/-]{1,64}$/
+export const SLUG_RE = /^[a-z0-9._/-]{1,64}$/
 
 // A model filter entry: an author (`amazon`) or an author/model id
 // (`amazon/ergo-1.0`, `x/y:free`).

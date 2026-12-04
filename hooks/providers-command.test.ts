@@ -268,6 +268,128 @@ describe('openrouter row', () => {
   })
 })
 
+describe('openrouter models narrowing and host warning', () => {
+  const OR = 'or-test-key-FFFF6666'
+  const MODELS_URL = 'https://openrouter.ai/api/v1/models?limit=1000'
+  const HOSTS_URL = 'https://openrouter.ai/api/v1/providers'
+  const IDS = ['anthropic/amazon/nova-pro-v1', 'anthropic/amazon/ergo-1.0[1m]', 'anthropic/z-ai/glm-5.4[1m]', 'meta-llama/llama-4', 'anthropic/claude-haiku-5.5[1m]']
+  const hosts = (slugs: string[]) => JSON.stringify({ data: slugs.map(slug => ({ slug, name: `Name of ${slug}`, secret_field: 'LEAK-ME' })) })
+  const HOSTS = hosts(['amazon-bedrock', 'amazon-nova', 'amazon-extra', 'amazon-more', 'z-ai', 'deepinfra'])
+  const serve = (hostAnswer: { status: number; text: string } | Error = { status: 200, text: HOSTS }) =>
+    provider((url: string) => (url === HOSTS_URL ? (hostAnswer as any) : url === MODELS_URL ? { status: 200, text: anthropicList(IDS) } : { status: 404, text: '' }))
+  const run = (over: any, p = serve()) => listModels(p.fetch, cfg({ openrouter: OR }, over), sleeper().sleep).then(t => ({ t, p }))
+
+  test('openrouterModels author narrows the list; header says N of M and names the entries', async () => {
+    const { t } = await run({ openrouterModels: { kind: 'only', entries: ['amazon'] } })
+    expect(t).toContain('openrouter: 2 of 5 models (models: amazon)')
+    expect(t).toContain('openrouter:amazon/nova-pro-v1')
+    expect(t).toContain('openrouter:amazon/ergo-1.0')
+    expect(t).not.toContain('openrouter:z-ai')
+    expect(t).not.toContain('openrouter:meta-llama')
+    expect(t).not.toContain('claude-haiku')
+  })
+
+  test('openrouterModels exact id and several entries', async () => {
+    const { t } = await run({ openrouterModels: { kind: 'only', entries: ['amazon/ergo-1.0', 'meta-llama'] } })
+    expect(t).toContain('openrouter: 2 of 5 models (models: amazon/ergo-1.0, meta-llama)')
+    expect(t).toContain('openrouter:amazon/ergo-1.0')
+    expect(t).toContain('openrouter:meta-llama/llama-4')
+    expect(t).not.toContain('nova-pro')
+  })
+
+  test('no models filter: plain count', async () => {
+    const { t } = await run({})
+    expect(t).toContain('openrouter: 5 models')
+    expect(t).not.toContain(' of ')
+  })
+
+  test('undetermined models filter: not listed, nothing fetched (no providers fetch either)', async () => {
+    const { t, p } = await run({ openrouterModels: { kind: 'undetermined', reason: 'the config file is not read yet' }, openrouterFilter: { kind: 'only', slugs: ['amazon'] } })
+    expect(p.calls.length).toBe(0)
+    expect(t).toContain('openrouter: not listed (models filter undetermined: the config file is not read yet)')
+  })
+
+  test('undetermined host filter: no providers fetch', async () => {
+    const { p } = await run({ openrouterFilter: { kind: 'undetermined', reason: 'x' } })
+    expect(p.calls.length).toBe(0)
+  })
+
+  test('unknown host slug: warning with hints, own slug only; the providers call has no auth and no key in the URL', async () => {
+    const { t, p } = await run({ openrouterFilter: { kind: 'only', slugs: ['amazon'] }, openrouterModels: { kind: 'only', entries: ['amazon'] } })
+    expect(t).toContain('openrouter: warning: not an OpenRouter host: amazon (hosts look like amazon-bedrock, amazon-nova, amazon-extra)')
+    expect(t).not.toContain('amazon-more')
+    expect(t).not.toContain('LEAK-ME')
+    expect(t).not.toContain('Name of')
+    const hostCalls = p.calls.filter(c => c.url === HOSTS_URL)
+    expect(hostCalls.length).toBe(1)
+    expect(hostCalls[0]!.init.method).toBe('GET')
+    expect(hostCalls[0]!.init.headers).toEqual({})
+    expect(p.calls.every(c => !c.url.includes(OR))).toBe(true)
+    expect(t).not.toContain(OR)
+  })
+
+  test('a known host prints no warning and no hint; a base with a path is checked by its first segment', async () => {
+    const { t } = await run({ openrouterFilter: { kind: 'only', slugs: ['amazon-bedrock', 'deepinfra/fp8'] }, openrouterModels: { kind: 'only', entries: ['amazon'] } })
+    expect(t).not.toContain('warning')
+  })
+
+  test('unknown slug without a similar host: warning without hints', async () => {
+    const { t } = await run({ openrouterFilter: { kind: 'only', slugs: ['nonesuch'] }, openrouterModels: { kind: 'only', entries: ['amazon'] } })
+    expect(t).toContain('openrouter: warning: not an OpenRouter host: nonesuch')
+    expect(t).not.toContain('hosts look like')
+  })
+
+  test('hint slugs that do not match the slug pattern are dropped', async () => {
+    const p = serve({ status: 200, text: hosts(['amazon-ok', 'amazon BAD slug', 'amazon-\u0001x']) })
+    const { t } = await run({ openrouterFilter: { kind: 'only', slugs: ['amazon'] }, openrouterModels: { kind: 'only', entries: ['amazon'] } }, p)
+    expect(t).toContain('(hosts look like amazon-ok)')
+    expect(t).not.toContain('BAD')
+  })
+
+  test('providers fetch failure, bad status, bad body: nothing extra, list still shown', async () => {
+    for (const ans of [new Error('boom'), { status: 500, text: 'oops' }, { status: 200, text: 'not json' }, { status: 200, text: '{"data":5}' }] as any[]) {
+      const { t, p } = await run({ openrouterFilter: { kind: 'only', slugs: ['amazon'] }, openrouterModels: { kind: 'only', entries: ['amazon'] } }, serve(ans))
+      expect(t).toContain('openrouter: 2 of 5 models')
+      expect(t).not.toContain('warning')
+      expect(t).not.toContain('boom')
+      expect(t).not.toContain('oops')
+      expect(p.calls.filter(c => c.url === HOSTS_URL).length).toBe(1)
+    }
+  })
+
+  test('providers fetch timeout: nothing extra, bounded by the list timeout', async () => {
+    const fetch = (url: string) => (url === HOSTS_URL ? new Promise<any>(() => {}) : Promise.resolve({ status: 200, ok: true, text: anthropicList(IDS) }))
+    const timers: number[] = []
+    const sleep = async (ms: number) => {
+      timers.push(ms)
+      for (let i = 0; i < 50; i++) await Promise.resolve()
+    }
+    const t = await listModels(fetch as any, cfg({ openrouter: OR }, { openrouterFilter: { kind: 'only', slugs: ['amazon'] }, openrouterModels: { kind: 'only', entries: ['amazon'] } }), sleep)
+    expect(timers).toContain(LIST_TIMEOUT_MS)
+    expect(t).toContain('openrouter: 2 of 5 models')
+    expect(t).not.toContain('warning')
+  })
+
+  test('no host filter: the providers list is not fetched', async () => {
+    const { p } = await run({ openrouterModels: { kind: 'only', entries: ['amazon'] } })
+    expect(p.calls.map(c => c.url)).toEqual([MODELS_URL])
+  })
+
+  test('host filter set, models filter unset: the "no longer narrows" line', async () => {
+    const { t } = await run({ openrouterFilter: { kind: 'only', slugs: ['amazon-bedrock'] } })
+    expect(t).toContain('openrouter: the host filter (openrouterProviders) no longer narrows this list; use openrouterModels to list fewer models')
+    const set = await run({ openrouterFilter: { kind: 'only', slugs: ['amazon-bedrock'] }, openrouterModels: { kind: 'only', entries: ['amazon'] } })
+    expect(set.t).not.toContain('no longer narrows')
+    const none = await run({})
+    expect(none.t).not.toContain('no longer narrows')
+  })
+
+  test('a key-bearing slug in a warning is redacted', async () => {
+    const { t } = await run({ openrouterFilter: { kind: 'only', slugs: [OR] }, openrouterModels: { kind: 'only', entries: ['amazon'] } })
+    expect(t).not.toContain(OR)
+  })
+})
+
 describe('providersCommand', () => {
   test('without args: status only, no network', async () => {
     const p = provider([{ status: 500, text: '' }])

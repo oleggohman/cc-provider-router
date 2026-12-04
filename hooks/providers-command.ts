@@ -5,7 +5,7 @@
 
 import { raceCall, type FetchResponse, type Sleep } from './call.ts'
 import { configCommandText, type ConfigView } from './config-edit.ts'
-import { KEY_SOURCES, configFileLine, secretsOf, shownUrl, type Config, type KeyedProvider } from './config.ts'
+import { KEY_SOURCES, SLUG_RE, configFileLine, modelAllowed, secretsOf, shownUrl, type Config, type KeyedProvider } from './config.ts'
 import { localError, providerError, redact } from './errors.ts'
 import { ANTHROPIC_ROWS, ANTHROPIC_VERSION, authHeader, openrouterListId, type AnthropicRow } from './providers/anthropic.ts'
 import { OPENAI_BASE, XAI_BASE } from './providers/openai.ts'
@@ -106,7 +106,8 @@ export function openrouterAuthor(id: string): string | undefined {
 
 export { openrouterListId }
 
-async function listOne(fetch: ListFetch, r: Row, secrets: string[], mapId?: (id: string) => string): Promise<string> {
+// `narrow`: the openrouterModels filter; the header then reads `N of M models`.
+async function listOne(fetch: ListFetch, r: Row, secrets: string[], mapId?: (id: string) => string, narrow?: Config['openrouterModels']): Promise<string> {
   if (r.keyed && !r.key) return `${r.label}: skipped (no key)`
   let headers: Record<string, string> = {}
   let url: string
@@ -127,16 +128,20 @@ async function listOne(fetch: ListFetch, r: Row, secrets: string[], mapId?: (id:
   const ids = parseIds(res.text)
   if (!ids) return localError(r.label, `unreadable model list (status ${res.status})`, secrets).text
   if (ids.length === 0) return `${r.label}: no models listed`
-  const shown = mapId ? [...new Set(ids.map(mapId))] : ids
-  const header = `${r.label}: ${shown.length} model${shown.length === 1 ? '' : 's'}`
+  const all = mapId ? [...new Set(ids.map(mapId))] : ids
+  const shown = narrow?.kind === 'only' ? all.filter(id => modelAllowed(narrow, id)) : all
+  const header =
+    narrow?.kind === 'only'
+      ? `${r.label}: ${shown.length} of ${all.length} models (models: ${redact(narrow.entries.join(', '), secrets)})`
+      : `${r.label}: ${shown.length} model${shown.length === 1 ? '' : 's'}`
   return [header, ...shown.map(id => `  ${r.label}:${redact(id, secrets)}`)].join('\n')
 }
 
 // One provider's list, or a line saying it did not answer in time (one
 // hanging endpoint must not stall the command).
-async function listWithin(fetch: ListFetch, r: Row, secrets: string[], sleep: Sleep, mapId?: (id: string) => string): Promise<string> {
+async function listWithin(fetch: ListFetch, r: Row, secrets: string[], sleep: Sleep, mapId?: (id: string) => string, narrow?: Config['openrouterModels']): Promise<string> {
   // Nothing aborts this signal, so the outcome is never 'cancelled'.
-  const out = await raceCall(sleep, new AbortController().signal, () => listOne(fetch, r, secrets, mapId), LIST_TIMEOUT_MS)
+  const out = await raceCall(sleep, new AbortController().signal, () => listOne(fetch, r, secrets, mapId, narrow), LIST_TIMEOUT_MS)
   if (out.kind === 'done') return out.value
   if (out.kind === 'failed') return localError(r.label, `unreachable: ${String(out.error)}`, secrets).text
   return `${r.label}: no answer within ${Math.round(LIST_TIMEOUT_MS / 1000)} s`
@@ -148,6 +153,53 @@ function keyEnvNames(): string {
   return `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`
 }
 
+export const OPENROUTER_HOSTS_URL = 'https://openrouter.ai/api/v1/providers'
+
+// Warning lines for host-filter slugs whose base (the part before `/`) is not
+// an OpenRouter host. The public host list is fetched with no headers (never
+// the key), once, within LIST_TIMEOUT_MS; any failure gives no lines. Only the
+// user's own slug base and up to 3 host slugs starting with it are printed.
+async function hostWarnings(fetch: ListFetch, slugs: string[], secrets: string[], sleep: Sleep): Promise<string[]> {
+  const out = await raceCall(sleep, new AbortController().signal, async () => {
+    const res = await fetch(OPENROUTER_HOSTS_URL, { method: 'GET', headers: {} })
+    if (!res.ok) return undefined
+    const j = JSON.parse(res.text)
+    if (!Array.isArray(j?.data)) return undefined
+    return j.data.map((h: any) => h?.slug).filter((x: unknown): x is string => typeof x === 'string') as string[]
+  }, LIST_TIMEOUT_MS)
+  if (out.kind !== 'done' || !out.value) return []
+  const known = new Set(out.value)
+  const lines: string[] = []
+  for (const base of new Set(slugs.map(s => s.split('/')[0]!))) {
+    if (!base || known.has(base)) continue
+    const hints = [...new Set(out.value.filter(h => h.startsWith(base) && SLUG_RE.test(h)))].slice(0, 3)
+    lines.push(redact(`openrouter: warning: not an OpenRouter host: ${base}${hints.length ? ` (hosts look like ${hints.join(', ')})` : ''}`, secrets))
+  }
+  return lines
+}
+
+// The openrouter row: the (narrowed) list, then the host warnings, run
+// concurrently; fail closed on an undetermined filter, nothing fetched.
+async function listOpenrouter(fetch: ListFetch, r: Row, cfg: Config, secrets: string[], sleep: Sleep): Promise<string> {
+  if (!r.key) return `${r.label}: skipped (no key)`
+  if (cfg.openrouterFilter.kind === 'undetermined') {
+    return redact(`${r.label}: not listed (filter undetermined: ${cfg.openrouterFilter.reason})`, secrets)
+  }
+  if (cfg.openrouterModels.kind === 'undetermined') {
+    return redact(`${r.label}: not listed (models filter undetermined: ${cfg.openrouterModels.reason})`, secrets)
+  }
+  const host = cfg.openrouterFilter
+  const [list, warnings] = await Promise.all([
+    listWithin(fetch, r, secrets, sleep, openrouterListId, cfg.openrouterModels),
+    host.kind === 'only' ? hostWarnings(fetch, host.slugs, secrets, sleep).catch(() => []) : Promise.resolve([] as string[]),
+  ])
+  const lines = [list, ...warnings]
+  if (host.kind === 'only' && cfg.openrouterModels.kind === 'none') {
+    lines.push(`${r.label}: the host filter (openrouterProviders) no longer narrows this list; use openrouterModels to list fewer models`)
+  }
+  return lines.join('\n')
+}
+
 // Every provider's models, fetched now (no cache). Providers without a key
 // are skipped, not called.
 export async function listModels(fetch: ListFetch, cfg: Config, sleep: Sleep): Promise<string> {
@@ -157,15 +209,7 @@ export async function listModels(fetch: ListFetch, cfg: Config, sleep: Sleep): P
   }
   const secrets = secretsOf(cfg)
   const parts = await Promise.all(
-    list.map(r => {
-      if (r.keyed !== 'openrouter') return listWithin(fetch, r, secrets, sleep)
-      if (!r.key) return `${r.label}: skipped (no key)`
-      // Fail closed: with an undetermined filter nothing is fetched.
-      if (cfg.openrouterFilter.kind === 'undetermined') {
-        return redact(`${r.label}: not listed (filter undetermined: ${cfg.openrouterFilter.reason})`, secrets)
-      }
-      return listWithin(fetch, r, secrets, sleep, openrouterListId)
-    }),
+    list.map(r => (r.keyed === 'openrouter' ? listOpenrouter(fetch, r, cfg, secrets, sleep) : listWithin(fetch, r, secrets, sleep))),
   )
   return parts.join('\n')
 }
