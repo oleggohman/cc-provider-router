@@ -411,9 +411,32 @@ describe('providersCommand config', () => {
     expect((await run('  CONFIG  ')).text).toContain('openrouterProviders: only amazon [file]')
   })
 
-  test('`config` with an argument is a usage line (set and unset come later), no network', async () => {
+  test('`config` with an unknown argument is a usage line, no network', async () => {
     const r = await run('config bogus')
     expect(r.text).toContain('usage: /providers config')
+    expect(r.calls.length).toBe(0)
+  })
+
+  test('set and unset take the value from the original text; the subcommand and field in any case', async () => {
+    const f = file({})
+    const writes: string[] = []
+    const io = {
+      stat: async () => ({ kind: 'file', size: 2 }),
+      exists: async () => true,
+      read: async () => '{}',
+      write: async (_p: string, t: string) => void writes.push(t),
+    }
+    const c = buildConfig({ keys: {}, customKeys: new Map(), rawKeys: [], warnings: [] }, {}, f)
+    const p = provider([{ status: 500, text: '' }])
+    const text = await providersCommand('CONFIG Set CustomEndpoints Gw=http://GW.Example/V1', c, p.fetch, STATS, sleeper().sleep, undefined, { options: {}, file: f, io })
+    expect(JSON.parse(writes[0]!)).toEqual({ customEndpoints: ['Gw=http://GW.Example/V1'] })
+    expect(text).toContain('config set: customEndpoints written to')
+    expect(p.calls.length).toBe(0)
+  })
+
+  test('set without the editing I/O is refused, nothing written', async () => {
+    const r = await run('config set openrouterProviders amazon')
+    expect(r.text).toContain('editing is not available')
     expect(r.calls.length).toBe(0)
   })
 })

@@ -357,7 +357,7 @@ describe('the config file, through the registered hooks', () => {
   // env variables (a fake key).
   function file$(initial?: { text: string; mtimeMs: number; error?: string }, vars: Record<string, string> = {}) {
     const disk: { entry?: { text: string; mtimeMs: number; error?: string } } = { entry: initial }
-    const calls = { stat: 0, read: 0, fetch: 0 }
+    const calls = { stat: 0, read: 0, fetch: 0, write: 0 }
     const $ = {
       env: { get: async (n: string) => (n === 'HOME' ? HOME : vars[n]) },
       fs: {
@@ -367,6 +367,12 @@ describe('the config file, through the registered hooks', () => {
           return { kind: 'file', size: disk.entry.text.length, mtimeMs: disk.entry.mtimeMs, isLink: false }
         },
         exists: async (p: string) => p === PATH && !!disk.entry,
+        // The mtime stays as it was: a write the stat cannot tell apart.
+        write: async (p: string, text: string) => {
+          calls.write++
+          if (p !== PATH) throw new Error('unexpected path')
+          disk.entry = { text, mtimeMs: disk.entry?.mtimeMs ?? 1 }
+        },
         read: async (_p: string) => {
           calls.read++
           if (!disk.entry) throw new Error('ENOENT')
@@ -558,6 +564,90 @@ describe('the config file, through the registered hooks', () => {
     f.disk.entry = { text: '{ nope', mtimeMs: 2 }
     text = await run()
     expect(text).toMatch(new RegExp(`config file: ${PATH} \\(error: [^)]+\\)`))
+  })
+  describe('/providers config set / unset', () => {
+    const runWith = (hooks: ReturnType<typeof registeredAll>, f: ReturnType<typeof file$>) => async (args: string) => ((await hooks('command.run').hook(f.$, { command: 'providers', args })) as any).text as string
+
+    test('set openrouterProviders amazon: written, and the filter is then only amazon', async () => {
+      const hooks = registeredAll()
+      const f = file$()
+      const run = runWith(hooks, f)
+      const text = await run('config set openrouterProviders amazon')
+      expect(JSON.parse(f.disk.entry!.text)).toEqual({ openrouterProviders: ['amazon'] })
+      expect(text).toContain('openrouterProviders: only amazon [file]')
+      expect(await run('')).toContain('openrouter filter: only amazon')
+    })
+
+    test('a write that leaves the mtime unchanged is still picked up by the next show and set', async () => {
+      const hooks = registeredAll()
+      const f = file$({ text: JSON.stringify({ openrouterProviders: ['zai'] }), mtimeMs: 7 })
+      const run = runWith(hooks, f)
+      expect(await run('config')).toContain('openrouterProviders: only z-ai [file]')
+      const text = await run('config set openrouterProviders amazon')
+      expect(f.disk.entry!.mtimeMs).toBe(7)
+      expect(text).toContain('openrouterProviders: only amazon [file]')
+      expect(await run('config')).toContain('openrouterProviders: only amazon [file]')
+      expect(await run('config unset openrouterProviders')).toContain('openrouterProviders: none (no provider restriction) [default]')
+    })
+
+    test('a file check still in flight when the write happens does not leave its stale result in force', async () => {
+      const hooks = registeredAll()
+      const f = file$({ text: JSON.stringify({ openrouterProviders: ['zai'] }), mtimeMs: 7 })
+      const run = runWith(hooks, f)
+      // The command's own check hangs past the bound (sleep ends at once); it
+      // reads the old text and resolves only once the write has happened.
+      let release: () => void = () => undefined
+      const gate = new Promise<void>(r => (release = r))
+      const oldText = f.disk.entry!.text
+      const stat = f.$.fs.stat
+      const read = f.$.fs.read
+      let first = true
+      f.$.fs.stat = async (p: string) => {
+        if (!first) return stat(p)
+        first = false
+        await gate
+        return { kind: 'file', size: oldText.length, mtimeMs: 7, isLink: false }
+      }
+      let firstRead = true
+      f.$.fs.read = async (p: string) => (firstRead ? ((firstRead = false), oldText) : read(p))
+      const write = f.$.fs.write
+      f.$.fs.write = async (p: string, t: string) => {
+        await write(p, t)
+        void Promise.resolve().then(() => release())
+      }
+      // Only the command's first check is cut short; the re-read after the write runs to the end.
+      let slept = false
+      f.$.clock.sleep = () => (slept ? new Promise<void>(() => undefined) : ((slept = true), Promise.resolve()))
+      const text = await run('config set openrouterProviders amazon')
+      expect(text).toContain('openrouterProviders: only amazon [file]')
+      expect(text).not.toContain('z-ai')
+    })
+
+    test('refused or cut-short writes leave no openrouter: network call', async () => {
+      const KEYS = { OPENROUTER_API_KEY: 'k-or-fake-key-5678' }
+      const engineCalls: number[] = []
+      const engineNext = Object.assign(async function* () { engineCalls.push(1) }, { signal: new AbortController().signal })
+      const attempt = async (label: string, f: ReturnType<typeof file$>, args: string) => {
+        resetShadow()
+        const hooks = registeredAll()
+        await runWith(hooks, f)(args)
+        const out = await drain(hooks('turn.step').hook(f.$, step('openrouter:z-ai/glm-4.6'), engineNext))
+        expect(out.result.stopReason, label).toBe('refusal')
+        expect(engineCalls.length, label).toBe(0)
+        expect(f.calls.fetch, label).toBe(0)
+        expect(shadowStats().pending, label).toBe(0)
+        resetShadow()
+      }
+      // A refused write on a bad file: the file stays bad, the filter undetermined.
+      const bad = file$({ text: '{ nope', mtimeMs: 1 }, KEYS)
+      await attempt('refused', bad, 'config set openrouterProviders amazon')
+      expect(bad.calls.write).toBe(0)
+      // A write cut short: the file is left as invalid JSON.
+      const cut = file$({ text: '{}', mtimeMs: 1 }, KEYS)
+      cut.$.fs.write = async (_p: string, t: string) => { cut.disk.entry = { text: t.slice(0, 12), mtimeMs: 1 } }
+      await attempt('cut short', cut, 'config set openrouterProviders amazon')
+      expect(cut.disk.entry!.text.length).toBe(12)
+    })
   })
 })
 

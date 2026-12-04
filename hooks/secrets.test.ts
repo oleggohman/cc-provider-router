@@ -181,6 +181,22 @@ describe('no key value in any output', () => {
     const shown = await providersCommand('config', fromFile, echoingProvider(200).fetch, shadowStats(), sleeper().sleep, undefined, { options: OPTIONS, file })
     expect(shown).toContain('openrouterProviders: only x-ai [file]')
     cleanAnyCase('config show', [shown])
+    // /providers config set / unset: a key in the value or the field name is refused and never echoed.
+    const keyCfg = await loadConfig(env, OPTIONS, file)
+    const wrote: string[] = []
+    const io = { stat: async () => ({ kind: 'file', size: 2 }), exists: async () => true, read: async () => '{}', write: async (_p: string, t: string) => void wrote.push(t) }
+    const edits = [
+      `config set openrouterProviders amazon ${KEYS.openrouter.toLowerCase()}`,
+      `config set customEndpoints gw=http://gw.example/v1?k=${KEYS.gw}`,
+      `config set contextWindows ${KEYS.xai.toUpperCase()}=5000`,
+      `config set openaiApiKey ${KEYS.openai}`,
+      `config set ${KEYS.zai} true`,
+      `config unset ${KEYS.anthropic}`,
+    ]
+    const refusals: string[] = []
+    for (const cmd of edits) refusals.push(await providersCommand(cmd, keyCfg, echoingProvider(200).fetch, shadowStats(), sleeper().sleep, undefined, { options: OPTIONS, file, io }))
+    expect(wrote.length).toBe(0)
+    cleanAnyCase('config set refusals', refusals)
     const credText = JSON.stringify({ customEndpoints: [`gw=https://u:${KEYS.gw}@gw.example/v1`] })
     const $c = { ...$, fs: { ...$.fs, read: async () => credText, stat: async () => ({ kind: 'file', size: credText.length, mtimeMs: 2, isLink: false }) } }
     await reloadFileIfChanged($c, file)

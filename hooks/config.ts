@@ -58,6 +58,9 @@ export type Config = {
   // The hosting-provider filter of openrouter: requests; see openrouterFilterOf.
   openrouterFilter: OpenRouterFilter
   warnings: string[]
+  // Every key value read, also those not in use (EnvPart.rawKeys); only for
+  // refusing a value that contains one (config-edit.ts), never shown.
+  rawKeys?: string[]
   // The config file, when one is tracked (register.ts always tracks it).
   file?: ConfigFileView
 }
@@ -236,7 +239,7 @@ async function configFilePath($: Env): Promise<string | undefined> {
 }
 
 // An fs error as shown: its errno code alone, never its message.
-function codeOf(err: unknown): string {
+export function codeOf(err: unknown): string {
   const code = (err as { code?: unknown } | null)?.code
   return typeof code === 'string' && /^E[A-Z]+$/.test(code) ? ` (${code})` : ''
 }
@@ -244,7 +247,7 @@ function codeOf(err: unknown): string {
 // Whether a `$.fs.stat` rejection says the path is missing: the errno code
 // when the error carries one, else the host's message (` failed: ENOENT`
 // last), read without the path so a directory named ENOENT cannot decide.
-function notFound(err: unknown, path: string): boolean {
+export function notFound(err: unknown, path: string): boolean {
   const e = err as { code?: unknown; message?: unknown } | null
   if (typeof e?.code === 'string') return e.code === 'ENOENT'
   return typeof e?.message === 'string' && /\bENOENT\b/.test(e.message.split(path).join(''))
@@ -473,6 +476,25 @@ export function withFileUnchecked(cfg: Config, options: Options): Config {
   return { ...cfg, openrouterFilter: { kind: 'undetermined', reason: 'config file check timed out' } }
 }
 
+// One customEndpoints entry `name=url`: the name and the URL (trailing `/`
+// stripped), or why it is not valid. The reason never quotes the entry.
+export function endpointEntry(raw: string): { ok: true; name: string; url: string } | { ok: false; reason: string } {
+  const { name, value } = splitPair(raw, 'first')
+  const url = value.replace(/\/+$/, '')
+  if (!NAME_RE.test(name) || !/^https?:\/\/[^\s]+$/.test(url)) return { ok: false, reason: 'expected name=http(s)://url' }
+  // Credentials in the URL would reach error text (and the transcript).
+  if (/^https?:\/\/[^\s/]*@/.test(url)) return { ok: false, reason: 'credentials in the URL are not allowed; put the key in env ROUTER_CUSTOM_API_KEYS' }
+  return { ok: true, name, url }
+}
+
+// One contextWindows entry `model=tokens` (split at the last `=`).
+export function windowEntry(raw: string): { ok: true; model: string; tokens: number } | { ok: false; reason: string } {
+  const { name: model, value } = splitPair(raw, 'last')
+  const tokens = model ? Number(value) : NaN
+  if (!model || !Number.isInteger(tokens) || tokens <= 0) return { ok: false, reason: 'expected model=tokens' }
+  return { ok: true, model, tokens }
+}
+
 // The merged config: the env part (kept across file re-reads), the options
 // and, when tracked, the file. Warnings are redacted with the keys.
 export function buildConfig(env: EnvPart, options: Options, file?: ConfigFile): Config {
@@ -481,31 +503,24 @@ export function buildConfig(env: EnvPart, options: Options, file?: ConfigFile): 
   const custom = new Map<string, CustomEndpoint>()
   const endpoints = listSource(options, 'customEndpoints', file)
   endpoints.items.forEach((raw, i) => {
-    const { name, value } = splitPair(raw, 'first')
-    const url = value.replace(/\/+$/, '')
-    if (!NAME_RE.test(name) || !/^https?:\/\/[^\s]+$/.test(url)) {
-      warnings.push(`${endpoints.label} entry ${i + 1} skipped: expected name=http(s)://url`)
+    const e = endpointEntry(raw)
+    if (!e.ok) {
+      warnings.push(`${endpoints.label} entry ${i + 1} skipped: ${e.reason}`)
       return
     }
-    // Credentials in the URL would reach error text (and the transcript).
-    if (/^https?:\/\/[^\s/]*@/.test(url)) {
-      warnings.push(`${endpoints.label} entry ${i + 1} skipped: credentials in the URL are not allowed; put the key in env ROUTER_CUSTOM_API_KEYS`)
-      return
-    }
-    custom.set(name, { url, key: env.customKeys.get(name) })
+    custom.set(e.name, { url: e.url, key: env.customKeys.get(e.name) })
   })
 
   // Exact-id entries; the built-in windows are in limits.ts.
   const contextWindows = new Map<string, number>()
   const windows = listSource(options, 'contextWindows', file)
   windows.items.forEach((raw, i) => {
-    const { name: model, value } = splitPair(raw, 'last')
-    const tokens = model ? Number(value) : NaN
-    if (!model || !Number.isInteger(tokens) || tokens <= 0) {
-      warnings.push(`${windows.label} entry ${i + 1} skipped: expected model=tokens`)
+    const w = windowEntry(raw)
+    if (!w.ok) {
+      warnings.push(`${windows.label} entry ${i + 1} skipped: ${w.reason}`)
       return
     }
-    contextWindows.set(model, tokens)
+    contextWindows.set(w.model, w.tokens)
   })
 
   if (!knownSwitch(options.autoModeClassifier)) warnings.push('autoModeClassifier: expected true or false; the classifier is off')
@@ -514,7 +529,7 @@ export function buildConfig(env: EnvPart, options: Options, file?: ConfigFile): 
   // Every key value read, also those not in use (secretsOf lists only those in use).
   const openrouterFilter = openrouterFilterOf(options, file, warnings, env.rawKeys)
 
-  const cfg: Config = { keys: env.keys, custom, contextWindows, autoModeClassifier: classifierOn(options, file), openrouterFilter, warnings }
+  const cfg: Config = { keys: env.keys, custom, contextWindows, autoModeClassifier: classifierOn(options, file), openrouterFilter, warnings, rawKeys: env.rawKeys }
   const secrets = secretsOf(cfg)
   cfg.warnings = warnings.map(w => redact(w, secrets))
   if (file) cfg.file = { path: file.path, status: file.status, ...(file.error ? { error: file.error } : {}) }

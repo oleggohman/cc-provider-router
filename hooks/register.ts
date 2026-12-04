@@ -169,6 +169,21 @@ async function freshConfig($: any, options: Parameters<Register>[1], cache: Conf
   return done ? cfg : withFileUnchecked(cfg, options)
 }
 
+// The config after `/providers config set` / `unset` wrote the file: a check
+// still in flight is awaited first (it may hold the old text), the cached
+// mtime is cleared (a write the stat cannot tell apart from the last
+// version must still be re-read), then freshConfig re-reads the file.
+async function configAfterWrite($: any, options: Parameters<Register>[1], cache: ConfigCache, shadowOptions: ShadowOptions): Promise<Config> {
+  const file = fileOf(cache)
+  try {
+    await file.pending
+  } catch {
+    // The check never rejects (reloadFileIfChanged); nothing to wait for.
+  }
+  file.mtimeMs = undefined
+  return freshConfig($, options, cache, shadowOptions)
+}
+
 // Rule 3's question for a request that matches the classifier predicate: the
 // merged switch after an mtime-checked re-read, bounded at 1 s. A check that
 // did not finish in time is off; the fetch hook's cached value follows the
@@ -318,7 +333,12 @@ export const register: Register = (on, options) => {
       } catch {
         kind = undefined
       }
-      const text = await providersCommand(e.args ?? '', cfg, (url, init) => $.http.fetch(url, init), shadowStats(), (ms, opts) => $.clock.sleep(ms, opts), kind, { options, file: fileOf(cache) })
+      const text = await providersCommand(e.args ?? '', cfg, (url, init) => $.http.fetch(url, init), shadowStats(), (ms, opts) => $.clock.sleep(ms, opts), kind, {
+        options,
+        file: fileOf(cache),
+        io: { stat: p => $.fs.stat(p), exists: p => $.fs.exists(p), read: p => $.fs.read(p), write: (p, t) => $.fs.write(p, t) },
+        refresh: () => configAfterWrite($, options, cache, shadowOptions),
+      })
       return { text }
     } catch (err) {
       return { text: sanitize(`${PREFIX} /providers failed: ${String(err)}`, secrets) }

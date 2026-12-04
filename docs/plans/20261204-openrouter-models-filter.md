@@ -149,12 +149,12 @@
 - Modify: `hooks/register.ts` (fs wrappers, freshConfig after write)
 - Modify: `hooks/providers-command.test.ts`, `hooks/register.test.ts`, `hooks/secrets.test.ts`
 
-- [ ] write failing tests: `set openrouterProviders amazon` on a missing file writes `{"openrouterProviders":["amazon"]}`; on an existing file keeps other and unknown fields; `unset` removes the field; mixed-case URL and model id kept verbatim
-- [ ] write failing tests for refusals with zero writes: path undefined, stat error, not a file, unreadable, not JSON / not an object, key field name, unknown field, entry containing a key (other case, substring) with no echo, invalid slug, URL with credentials, bad tokens, empty `openrouterProviders`, `autoModeClassifier maybe`
-- [ ] write failing tests: settings-override note for a list field and the classifier rule; after a write with an unchanged stubbed mtime the next show / config reflects the new value; same with a pending file check that resolves only after the write
-- [ ] write failing test (register level): `set openrouterProviders amazon` then `freshConfig` gives `{ kind: 'only', slugs: ['amazon'] }`; a refused or broken write leaves no `openrouter:` network call
-- [ ] implement set/unset, the fresh read/write and the wiring
-- [ ] run `claude plugin test .` - must pass
+- [x] write failing tests: `set openrouterProviders amazon` on a missing file writes `{"openrouterProviders":["amazon"]}`; on an existing file keeps other and unknown fields; `unset` removes the field; mixed-case URL and model id kept verbatim
+- [x] write failing tests for refusals with zero writes: path undefined, stat error, not a file, unreadable, not JSON / not an object, key field name, unknown field, entry containing a key (other case, substring) with no echo, invalid slug, URL with credentials, bad tokens, empty `openrouterProviders`, `autoModeClassifier maybe`
+- [x] write failing tests: settings-override note for a list field and the classifier rule; after a write with an unchanged stubbed mtime the next show / config reflects the new value; same with a pending file check that resolves only after the write
+- [x] write failing test (register level): `set openrouterProviders amazon` then `freshConfig` gives `{ kind: 'only', slugs: ['amazon'] }`; a refused or broken write leaves no `openrouter:` network call
+- [x] implement set/unset, the fresh read/write and the wiring
+- [x] run `claude plugin test .` - must pass
 
 ### Task 4: Verify acceptance criteria
 - [ ] `claude plugin test .`

@@ -4,7 +4,7 @@
 // No discovery at session start, no cache, no status line.
 
 import { raceCall, type FetchResponse, type Sleep } from './call.ts'
-import { configShowText, type ConfigView } from './config-edit.ts'
+import { configCommandText, type ConfigView } from './config-edit.ts'
 import { KEY_SOURCES, configFileLine, secretsOf, shownUrl, type Config, type KeyedProvider } from './config.ts'
 import { localError, providerError, redact } from './errors.ts'
 import { ANTHROPIC_ROWS, ANTHROPIC_VERSION, authHeader, type AnthropicRow } from './providers/anthropic.ts'
@@ -191,13 +191,12 @@ export async function providersCommand(args: string, cfg: Config, fetch: ListFet
   const raw = args.trim()
   // Only the subcommand word is lowercased: later words (set/unset) keep
   // their text for the value they carry.
-  const [word = '', ...rest] = raw.split(/\s+/)
+  const [word = ''] = raw.split(/\s+/)
   const a = raw.toLowerCase()
   if (a === '') return statusText(cfg, stats, transport)
   if (a === 'models') return `${statusText(cfg, stats, transport)}\n\n${await listModels(fetch, cfg, sleep)}`
   if (word.toLowerCase() === 'config') {
-    if (rest.length === 0) return configShowText(cfg, view ?? { options: {} })
-    return 'usage: /providers config'
+    return configCommandText(raw.slice(word.length), cfg, view ?? { options: {} })
   }
   return 'usage: /providers [models | config]'
 }
