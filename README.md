@@ -952,7 +952,8 @@ restores `model` in `~/.claude/settings.json` and uses a few small `haiku`
 steps on your subscription. It exits with 2 before starting anything when
 another run of it or of `scripts/smoke.sh` is active or the settings file is
 not valid JSON; a model you set yourself while it runs is left alone. Putting
-the value back rewrites the file in jq's formatting (2-space indent).:
+the value back rewrites the file in jq's formatting (2-space indent).
+`SWITCH_SLOW=2` doubles its fixed waits on a slow machine:
 
 ```bash
 npm run switchcheck          # or scripts/model-switch-check.sh

@@ -41,9 +41,14 @@
 # subscription pays for the few small `haiku` steps (a start model and one
 # prompt in switch-out-and-back).
 #
+# Timing: the steps are typed on a fixed clock (20 s to the first prompt, 12 s
+# per step, 6 s for the "Switch model?" dialog), so on a slow machine or
+# network input can land in the wrong place and a case fails. SWITCH_SLOW=<n>
+# (a whole number, default 1) multiplies every wait.
+#
 # Environment: SWITCH_KEEP=1 keeps the temp directory, SWITCH_CASES (subset,
-# default all). Needs claude, jq, python3 and curl. Exit 1 on any failed
-# assertion, 2 when the run could not start.
+# default all), SWITCH_SLOW. Needs claude, jq, python3 and curl. Exit 1 on any
+# failed assertion, 2 when the run could not start.
 
 set -uo pipefail
 
@@ -56,6 +61,8 @@ CASES="${SWITCH_CASES:-switch-in switch-routed switch-out-and-back refused}"
 PREDICATE="$ROOT/scripts/probes/check-predicate.py"
 DRIVER="$ROOT/scripts/probes/drive-pty.py"
 SETTINGS_FILE="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+SLOW="${SWITCH_SLOW:-1}"
+case "$SLOW" in '' | *[!0-9]* | 0*) echo "SWITCH_SLOW must be a whole number >= 1"; exit 2 ;; esac
 . "$ROOT/scripts/lib/model-guard.sh"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/provider-router-switch.XXXXXX")"
 MOCK_LOG="$WORK/mock.jsonl"
@@ -116,14 +123,14 @@ verdict() {
 # Interactive step builder: `say` types a line and presses enter, then lets
 # the clock advance by <wait> seconds.
 STEPS=() T=0
-begin() { STEPS=(8:down 9:enter); T=20; }
+begin() { STEPS=("$((8 * SLOW)):down" "$((8 * SLOW + 1)):enter"); T=$((20 * SLOW)); }
 say() { # <text> <wait seconds>
-  STEPS+=("$T:text:$1"); STEPS+=("$((T + 1)):enter"); T=$((T + 1 + $2))
+  STEPS+=("$T:text:$1"); STEPS+=("$((T + 1)):enter"); T=$((T + 1 + $2 * SLOW))
 }
 
 # A switch with history can ask "Switch model?" (the prompt cache is lost);
 # Enter takes the default, "Yes". With no dialog an empty Enter does nothing.
-confirm_switch() { STEPS+=("$T:enter"); T=$((T + 6)); }
+confirm_switch() { STEPS+=("$T:enter"); T=$((T + 6 * SLOW)); }
 
 # run_case <name> <start model>: runs the steps in STEPS (then /providers)
 # and collects the screen, the mock's lines and the observer's record.
