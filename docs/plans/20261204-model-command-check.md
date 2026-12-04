@@ -137,8 +137,8 @@ Nothing is ever sent to any host; every other rule 2 refusal stays.
 - [x] run `scripts/model-switch-check.sh` and `SMOKE_ONLY=openrouter SMOKE_CASES="switch switch-plain" scripts/smoke.sh` (key from `~/.zshenv`, never printed); record results (done: 4/4 pass; smoke switch, switch-plain and switch-plain-routed-after-switch pass on OpenRouter amazon/ergo-1.0, hosts amazon-bedrock, amazon-nova)
 
 ### Task 4: Verify
-- [ ] full suite, tsc, validate, `scripts/automode-check.sh`
-- [ ] live pty (`--setting-sources project,local`, save/restore `model`): `/model openrouter:amazon/ergo-1.0` switches; one prompt answers through it; `/model openrouter:<another allowed id>` while on the routed id switches (routed-to-routed); `/model openrouter:z-ai/glm-5.4` is refused with the reason
+- [x] full suite, tsc, validate, `scripts/automode-check.sh` (879 tests pass; curl-integration all passed, run outside the sandbox which hides the child process; tsc exit 0; validate passed with the known warnings; automode 4 passed, 0 failed)
+- [x] live pty (`--setting-sources project,local`, save/restore `model`): `/model openrouter:amazon/ergo-1.0` switches; one prompt answers through it; `/model openrouter:<another allowed id>` while on the routed id switches (routed-to-routed); `/model openrouter:z-ai/glm-5.4` is refused with the reason (real OpenRouter: ergo-1.0 and nova-micro-v1 (routed-to-routed) switched and answered PONG/PONG2; z-ai/glm-5.4 refused naming openrouterModels, `model not changed`; shadowLeaks 0, observer saw no shadow or prefixed request; `model` setting restored to opus)
 
 ### Task 5: Docs
 - [ ] README "Where a prefixed id works": plain `/model <routed id>` works from Claude Code 2.1.334 (the router answers the 1-token check locally, refuses with its reason when the id cannot be routed); `ANTHROPIC_CUSTOM_MODEL_OPTION` stays for older versions; a successful `/model <routed id>` saves it as the default `model` in `~/.claude/settings.json`, so new sessions start routed (go back with `/model sonnet` or by editing the setting); Troubleshooting row
