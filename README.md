@@ -233,6 +233,19 @@ them as `provider.only`. Set it in the settings screen or in the
   that cannot be checked (a permission or I/O error) counts as unreadable.
 - `/providers` shows the filter in effect, see
   [The `/providers` command](#the-providers-command).
+- **`/providers models` lists by author.** With a filter set, the OpenRouter
+  list shows only the models whose author matches a slug. OpenRouter lists
+  every id with a leading `anthropic/`; the author is the part after it
+  (`anthropic/amazon/nova-pro-v1` is by `amazon`). A slug's quantization part
+  (`deepinfra/fp8`) is ignored for this. The header reads
+  `openrouter: N of M models by author (only amazon)`. With an undetermined
+  filter nothing is fetched: `openrouter: not listed (filter undetermined:
+  <reason>)`.
+- **Author is not host.** Requests still use `provider.only`, which names
+  hosting providers. A model's author and its hosts can differ: Amazon's
+  models may be hosted under `amazon-bedrock`, so `amazon` lists them but may
+  not match a host. Check the host name on the model's page.
+- Edit the field with [`/providers config`](#providers-config).
 
 **Thinking and effort.** `anthropic/*` models via OpenRouter run with thinking
 disabled and no effort (they may reason by default otherwise). For any other
@@ -512,7 +525,13 @@ id anywhere); anything else is refused, and auto mode fails closed.
 ```
 /providers          status of every provider
 /providers models   ask each configured provider for its models
+/providers config   show the merged settings and where each value comes from
+/providers config set <field> <value>   write a field to the config file
+/providers config unset <field>         remove a field from the config file
 ```
+
+With `openrouterProviders` set, `/providers models` lists only the OpenRouter
+models whose author matches a slug (see [OpenRouter](#openrouter)).
 
 `/providers` shows, for each provider, whether a key is set, plus:
 
@@ -530,6 +549,49 @@ id anywhere); anything else is refused, and auto mode fails closed.
   `shadowLeaks` must be 0; if it is not, please open an issue;
 - a `routing is off` line when the router has switched itself off (see
   [Limits](#limits)).
+
+### `/providers config`
+
+`/providers config` shows `openrouterProviders`, `customEndpoints`,
+`contextWindows` and `autoModeClassifier` as the router uses them, each with
+its source (`settings`, `file` or `default`) and how many entries were skipped.
+No key is shown.
+
+`set` and `unset` edit the plugin's [config file](#config-file) and nothing
+else; keys are never written. Field names are case-insensitive.
+
+| Field | `set` value |
+|---|---|
+| `openrouterProviders` | slugs separated by commas or spaces |
+| `customEndpoints` | comma-separated `name=url` |
+| `contextWindows` | comma-separated `model=tokens` |
+| `autoModeClassifier` | `true` or `false` |
+
+```
+/providers config set openrouterProviders amazon
+/providers config set contextWindows openai:gpt-5=400000
+/providers config set autoModeClassifier false
+/providers config unset openrouterProviders
+```
+
+The value is checked with the same rules as the file load. One bad entry
+refuses the whole value, and nothing is written. The router also refuses:
+
+- a config file that is invalid JSON, not an object, unreadable or over 4 MiB:
+  fix it by hand first;
+- a key field (`ZAI_API_KEY` and the like): `keys are never stored in this
+  file`;
+- a value that contains one of your configured keys;
+- an empty `openrouterProviders`: use `unset` for no filter.
+
+A refusal does not quote the value. After a write, the reply shows the new
+merged view. A non-empty settings list still wins over the file for
+`openrouterProviders`, `customEndpoints` and `contextWindows`, and the reply
+notes it. The classifier is on only when no source says otherwise, so a
+`false` in the settings keeps it off whatever the file says.
+
+If a write is cut short, the file may be incomplete. A bad file fails closed:
+`openrouter:` requests are refused and the classifier is off until you fix it.
 
 ## Limits
 

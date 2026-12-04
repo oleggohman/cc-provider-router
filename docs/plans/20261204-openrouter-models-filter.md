@@ -157,17 +157,17 @@
 - [x] run `claude plugin test .` - must pass
 
 ### Task 4: Verify acceptance criteria
-- [ ] `claude plugin test .`
-- [ ] `node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/curl-integration.mts`
-- [ ] `npm_config_cache="$TMPDIR/npm-cache" npx -y -p typescript@5.6.3 tsc -p .` (exit 0)
-- [ ] `claude plugin validate .`
-- [ ] `hooks/secrets.test.ts` passes, with a filtered-listing and a config case
+- [x] `claude plugin test .`
+- [x] `node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/curl-integration.mts`
+- [x] `npm_config_cache="$TMPDIR/npm-cache" npx -y -p typescript@5.6.3 tsc -p .` (exit 0)
+- [x] `claude plugin validate .`
+- [x] `hooks/secrets.test.ts` passes, with a filtered-listing and a config case
 
 ### Task 5: [Final] Update documentation
-- [ ] README: `/providers models` and the OpenRouter "Host filter" section say the list is filtered by author segment (the request still uses `provider.only`), with the `anthropic/` prefix note
-- [ ] README: `/providers config`, `config set`, `config unset` with examples, the settings-wins and classifier rules, refusals, the cut-short-write note
-- [ ] CLAUDE.md layout: `hooks/config-edit.ts`
-- [ ] move this plan to `docs/plans/completed/`
+- [x] README: `/providers models` and the OpenRouter "Host filter" section say the list is filtered by author segment (the request still uses `provider.only`), with the `anthropic/` prefix note
+- [x] README: `/providers config`, `config set`, `config unset` with examples, the settings-wins and classifier rules, refusals, the cut-short-write note
+- [x] CLAUDE.md layout: `hooks/config-edit.ts`
+- [x] move this plan to `docs/plans/completed/` (moved by orchestrator after review)
 
 ## Post-Completion
 - Live: `/reload-plugins`, `/providers models` with `openrouterProviders: ["amazon"]`

@@ -36,7 +36,8 @@ are in `README.md`; the engine behaviour the design depends on is in
   child (`$.process.spawn`, argv `curl --disable --config -`, key and body
   on stdin only; `$.http.fetch` as the fallback, 30 s host limit).
   `hooks/chunks.ts`, `hooks/errors.ts`,
-  `hooks/context.ts`, `hooks/providers-command.ts`.
+  `hooks/context.ts`, `hooks/providers-command.ts`. `hooks/config-edit.ts`:
+  the `/providers config` show/set/unset (I/O injected; refuses before writing).
 - `tests/harness.ts`, `tests/fixtures/`: shared test stand-ins and transcripts.
   `tests/observer-plugin/`: a fetch observer loaded beneath the router; its
   manifest is `manifest.json` (no nested `plugin.json` is tracked, the
@@ -59,7 +60,9 @@ are in `README.md`; the engine behaviour the design depends on is in
   (`reloadFileIfChanged`, `refreshWithin`) re-checks its `mtimeMs` only at a
   routed step's start, at `/providers` and, bounded at 1 s, for a request
   that reached rule 3 and matches the classifier predicate; env keys are kept
-  across a re-read. Merge rules in the `config.ts` header: a non-empty list
+  across a re-read. `/providers config set|unset` writes the file (fresh raw
+  read; never keys); after the write `configAfterWrite` awaits a pending check,
+  clears `mtimeMs` and runs `freshConfig`. Merge rules in the `config.ts` header: a non-empty list
   option wins, else the file's; the classifier is on only when no source says
   otherwise (a bad, unreadable or unchecked file is off). **The
   `openrouterProviders` filter fails closed** (`openrouterFilterOf`, header of
