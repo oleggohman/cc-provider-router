@@ -653,6 +653,42 @@ describe('the config file, through the registered hooks', () => {
       expect(text).toContain('openrouterProviders: undetermined (config file check timed out)')
     })
 
+    test('a slow check that ends after the bound with the old text at an unchanged mtime: the next command re-reads the file', async () => {
+      const hooks = registeredAll()
+      const f = file$({ text: JSON.stringify({ openrouterProviders: ['zai'] }), mtimeMs: 7 })
+      const run = runWith(hooks, f)
+      // The command's own check hangs past both bounds; released after the
+      // command returned, it reports the old size and mtime and reads the old text.
+      let release: () => void = () => undefined
+      const gate = new Promise<void>(r => (release = r))
+      const oldText = f.disk.entry!.text
+      const stat = f.$.fs.stat
+      const read = f.$.fs.read
+      let first = true
+      let slowRead = false
+      f.$.fs.stat = async (p: string) => {
+        if (!first) return stat(p)
+        first = false
+        await gate
+        slowRead = true
+        return { kind: 'file', size: oldText.length, mtimeMs: 7, isLink: false }
+      }
+      f.$.fs.read = async (p: string) => (slowRead ? ((slowRead = false), oldText) : read(p))
+      // Every bound of the set command ends at once; later ones never do.
+      let quick = true
+      f.$.clock.sleep = () => (quick ? Promise.resolve() : new Promise<void>(() => undefined))
+      const text = await run('config set openrouterProviders amazon')
+      quick = false
+      expect(JSON.parse(f.disk.entry!.text)).toEqual({ openrouterProviders: ['amazon'] })
+      expect(f.disk.entry!.mtimeMs).toBe(7)
+      expect(text).toContain('the config file check did not finish in time')
+      release()
+      for (let i = 0; i < 50; i++) await Promise.resolve()
+      const next = await run('config')
+      expect(next).toContain('openrouterProviders: only amazon [file]')
+      expect(next).not.toContain('z-ai')
+    })
+
     test('refused or cut-short writes leave no openrouter: network call', async () => {
       const KEYS = { OPENROUTER_API_KEY: 'k-or-fake-key-5678' }
       const engineCalls: number[] = []
