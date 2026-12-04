@@ -557,6 +557,45 @@ describe('the config file, through the registered hooks', () => {
     resetShadow()
   })
 
+  // The model allow-list (config.ts) is decided on its own: a file check that
+  // timed out leaves it undetermined unless its own option decides it.
+  for (const [name, options, expectOnly] of [
+    ['hosts option set, models from the file', { openrouterProviders: ['amazon-bedrock'] }, 'models'],
+    ['models option set, hosts from the file', { openrouterModels: ['amazon'] }, 'hosts'],
+  ] as const) {
+    test(`an openrouter: step is refused with zero network calls when the file check times out (${name})`, async () => {
+      resetShadow()
+      const hooks = registeredAll(options)
+      const f = file$({ text: JSON.stringify({ openrouterProviders: ['zai'], openrouterModels: ['amazon'] }), mtimeMs: 1 }, { OPENROUTER_API_KEY: 'k-or-fake-key-5678' })
+      f.$.fs.stat = () => (f.calls.stat++, new Promise<never>(() => undefined))
+      f.$.clock.sleep = async () => undefined
+      let engineCalls = 0
+      const engineNext = Object.assign(async function* () { engineCalls++ }, { signal: new AbortController().signal })
+      const out = await drain(hooks('turn.step').hook(f.$, step('openrouter:amazon/ergo-1.0'), engineNext))
+      expect(out.result.answer).toContain(expectOnly === 'models' ? 'openrouter models filter undetermined: config file check timed out' : 'openrouter filter undetermined: config file check timed out')
+      expect(out.result.stopReason).toBe('refusal')
+      expect(engineCalls).toBe(0)
+      expect(f.calls.fetch).toBe(0)
+      expect(shadowStats().pending).toBe(0)
+      resetShadow()
+    })
+  }
+
+  test('an openrouter: model outside openrouterModels is refused before the engine, zero network calls', async () => {
+    resetShadow()
+    const hooks = registeredAll({ openrouterModels: ['amazon'] })
+    const f = file$({ text: JSON.stringify({ contextWindows: [] }), mtimeMs: 1 }, { OPENROUTER_API_KEY: 'k-or-fake-key-5678' })
+    let engineCalls = 0
+    const engineNext = Object.assign(async function* () { engineCalls++ }, { signal: new AbortController().signal })
+    const out = await drain(hooks('turn.step').hook(f.$, step('openrouter:z-ai/glm-4.6'), engineNext))
+    expect(out.result.answer).toContain('is not in openrouterModels')
+    expect(out.result.stopReason).toBe('refusal')
+    expect(engineCalls).toBe(0)
+    expect(f.calls.fetch).toBe(0)
+    expect(shadowStats().pending).toBe(0)
+    resetShadow()
+  })
+
   test('a non-empty openrouterProviders option decides even when the file check times out', async () => {
     const hooks = registeredAll({ openrouterProviders: ['zai'] })
     const f = file$({ text: JSON.stringify({ contextWindows: [] }), mtimeMs: 1 })

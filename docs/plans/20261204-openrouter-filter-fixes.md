@@ -185,13 +185,13 @@ Fix: split multi-value strings everywhere; list real ids; add a separate
 - Modify: `.claude-plugin/plugin.json`
 - Modify: `hooks/register.test.ts` (plugin-level zero network)
 
-- [ ] test: resolution mirrors `openrouterProviders` (option wins, file, missing → none, bad/unread/timed-out file → undetermined, invalid entries)
-- [ ] implement generic resolver + `Config.openrouterModels`, `FILE_FIELDS`, `withFileUnchecked`
-- [ ] test: request for a model outside `only` is refused with zero network calls; undetermined refuses with zero network; matching author and exact id are sent
-- [ ] test: `withFileUnchecked` mixed sources (host filter from settings + models from a timed-out file, and the reverse) → the file-sourced one undetermined, zero network
-- [ ] implement the guard in `answer.ts`
-- [ ] add userConfig field; update `openrouterProviders` description
-- [ ] run tests - must pass before next task
+- [x] test: resolution mirrors `openrouterProviders` (option wins, file, missing → none, bad/unread/timed-out file → undetermined, invalid entries)
+- [x] implement generic resolver + `Config.openrouterModels`, `FILE_FIELDS`, `withFileUnchecked`
+- [x] test: request for a model outside `only` is refused with zero network calls; undetermined refuses with zero network; matching author and exact id are sent
+- [x] test: `withFileUnchecked` mixed sources (host filter from settings + models from a timed-out file, and the reverse) → the file-sourced one undetermined, zero network
+- [x] implement the guard in `answer.ts`
+- [x] add userConfig field; update `openrouterProviders` description
+- [x] run tests - must pass before next task
 
 ### Task 4: Route compatibility for v0.5.0 listed ids
 **Files:**

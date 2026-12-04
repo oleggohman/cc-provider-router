@@ -7,6 +7,7 @@ import {
   loadConfig,
   loadEnv,
   missingKeyMessage,
+  modelAllowed,
   newConfigFile,
   parseConfigFile,
   refreshWithin,
@@ -14,6 +15,7 @@ import {
   secretsOf,
   withFileUnchecked,
   type ConfigFile,
+  type OpenRouterModelFilter,
 } from './config.ts'
 import { providerSend } from './answer.ts'
 import { provider } from '../tests/harness.ts'
@@ -705,8 +707,9 @@ describe('openrouterProviders filter', () => {
         expect(cfg.openrouterFilter.kind).not.toBe('undetermined')
         const unchecked = withFileUnchecked(cfg, options)
         expect(unchecked.openrouterFilter).toEqual(timedOut)
-        // Only the filter differs; the config it was built from is untouched.
-        expect({ ...unchecked, openrouterFilter: cfg.openrouterFilter }).toEqual(cfg)
+        expect(unchecked.openrouterModels).toEqual(timedOut)
+        // Only the two filters differ; the config they were built from is untouched.
+        expect({ ...unchecked, openrouterFilter: cfg.openrouterFilter, openrouterModels: cfg.openrouterModels }).toEqual(cfg)
       }
     }
     // Never read at all.
@@ -714,8 +717,10 @@ describe('openrouterProviders filter', () => {
     // An option that decides is kept: a valid list, and the undetermined ones.
     const file = newConfigFile()
     for (const options of [{ ...EMPTY, openrouterProviders: ['zai'] }, { ...EMPTY, openrouterProviders: ['!!'] }, { ...EMPTY, openrouterProviders: 5 }]) {
-      const cfg = buildConfig(env, options as any, file)
-      expect(withFileUnchecked(cfg, options as any)).toBe(cfg)
+      // Both filters decided by their options (the host one varies).
+      const both = { ...options, openrouterModels: ['amazon'] }
+      const cfg = buildConfig(env, both as any, file)
+      expect(withFileUnchecked(cfg, both as any)).toEqual(cfg)
     }
     expect(buildConfig(env, { ...EMPTY, openrouterProviders: ['zai'] }, file).openrouterFilter).toEqual(only('z-ai'))
   })
@@ -857,5 +862,123 @@ describe('multi-value settings', () => {
     ])
     // No warning when the file holds none.
     expect((await fileConfig(json({ contextWindows: [] }), { ...EMPTY, contextWindows: 'new=7' })).cfg.warnings).toEqual([])
+  })
+})
+
+describe('openrouterModels filter', () => {
+  const only = (...entries: string[]) => ({ kind: 'only', entries })
+  const undetermined = (cfg: any) => {
+    expect(cfg.openrouterModels.kind).toBe('undetermined')
+    expect(cfg.openrouterModels.reason.length).toBeGreaterThan(0)
+  }
+
+  test('normalizes: trim, lowercase, dedupe; authors and exact ids; comma/space lists', async () => {
+    const { cfg } = await fileConfig(undefined, { ...EMPTY, openrouterModels: [' Amazon ', 'amazon', 'meta-llama/Llama-3.1:free'] })
+    expect(cfg.openrouterModels).toEqual(only('amazon', 'meta-llama/llama-3.1:free'))
+    expect(cfg.warnings).toEqual([])
+    expect((await fileConfig(undefined, { ...EMPTY, openrouterModels: 'amazon, amazon/ergo-1.0  x-ai' })).cfg.openrouterModels).toEqual(only('amazon', 'amazon/ergo-1.0', 'x-ai'))
+  })
+
+  test('an invalid entry among valid ones is dropped with a warning', async () => {
+    const { cfg } = await fileConfig(undefined, { ...EMPTY, openrouterModels: ['amazon', 'bad!id', 'a/b/c'] })
+    expect(cfg.openrouterModels).toEqual(only('amazon'))
+    expect(cfg.warnings).toEqual([
+      'openrouterModels entry 2 skipped: expected a model entry like amazon or amazon/ergo-1.0',
+      'openrouterModels entry 3 skipped: expected a model entry like amazon or amazon/ergo-1.0',
+    ])
+  })
+
+  test('the option wins over the file; the file decides otherwise', async () => {
+    expect((await fileConfig(json({ openrouterModels: ['meta'] }), { ...EMPTY, openrouterModels: ['amazon'] })).cfg.openrouterModels).toEqual(only('amazon'))
+    const f = await fileConfig(json({ openrouterModels: ['Meta-Llama', 'x'] }), EMPTY)
+    expect(f.cfg.openrouterModels).toEqual(only('meta-llama', 'x'))
+    expect(f.cfg.warnings).toEqual([])
+    expect((await fileConfig(json({ openrouterModels: ['ok', 'No!Good'] }), EMPTY)).cfg.warnings).toEqual(['provider-router.json openrouterModels entry 2 skipped: expected a model entry like amazon or amazon/ergo-1.0'])
+  })
+
+  test('none: absent everywhere, missing file, file without the field, [] and a blank string', async () => {
+    expect((await fileConfig(undefined, EMPTY)).cfg.openrouterModels).toEqual({ kind: 'none' })
+    expect((await fileConfig(undefined, { ...EMPTY, openrouterModels: [] })).cfg.openrouterModels).toEqual({ kind: 'none' })
+    expect((await fileConfig(undefined, { ...EMPTY, openrouterModels: '  ' })).cfg.openrouterModels).toEqual({ kind: 'none' })
+    expect((await fileConfig(json({ contextWindows: [] }), EMPTY)).cfg.openrouterModels).toEqual({ kind: 'none' })
+    expect((await fileConfig(json({ openrouterModels: [] }), EMPTY)).cfg.openrouterModels).toEqual({ kind: 'none' })
+    expect((await loadConfig(fakeEnv({}), EMPTY)).openrouterModels).toEqual({ kind: 'none' })
+  })
+
+  test('fail closed: no valid option entry, blank-ish entries, non-string items, non-list option', async () => {
+    undetermined((await fileConfig(undefined, { ...EMPTY, openrouterModels: ['!!', 'a!b'] })).cfg)
+    undetermined((await fileConfig(undefined, { ...EMPTY, openrouterModels: ' , ' })).cfg)
+    undetermined((await fileConfig(undefined, { ...EMPTY, openrouterModels: [' , '] })).cfg)
+    undetermined((await fileConfig(undefined, { ...EMPTY, openrouterModels: [1] as any })).cfg)
+    undetermined((await fileConfig(undefined, { ...EMPTY, openrouterModels: 5 as any })).cfg)
+    undetermined((await fileConfig(undefined, { ...EMPTY, openrouterModels: true as any })).cfg)
+  })
+
+  test('fail closed: file unread, unreadable, a bad version after a good one, a non-list or all-invalid field', async () => {
+    const unread = buildConfig({ keys: {}, customKeys: new Map(), rawKeys: [], warnings: [] }, EMPTY, newConfigFile())
+    undetermined(unread)
+    expect((unread.openrouterModels as any).reason).toContain('not read yet')
+    // An option decides even while the file is unread.
+    expect(buildConfig({ keys: {}, customKeys: new Map(), rawKeys: [], warnings: [] }, { ...EMPTY, openrouterModels: ['amazon'] }, newConfigFile()).openrouterModels).toEqual(only('amazon'))
+    const bad = await fileConfig('{ not json', EMPTY)
+    undetermined(bad.cfg)
+    expect((bad.cfg.openrouterModels as any).reason).toContain('unreadable')
+    const parsed = parseConfigFile(json({ openrouterModels: 'amazon' }))
+    expect(parsed.ok && parsed.values.fields.openrouterModels).toBe('amazon')
+    const str = await fileConfig(json({ openrouterModels: 'amazon' }), EMPTY)
+    undetermined(str.cfg)
+    expect(str.cfg.warnings.some((w: string) => w.includes('openrouterModels') && w.includes('list'))).toBe(true)
+    for (const v of [null, 5, {}, true]) undetermined((await fileConfig(json({ openrouterModels: v }), EMPTY)).cfg)
+    undetermined((await fileConfig(json({ openrouterModels: ['!!'] }), EMPTY)).cfg)
+    undetermined((await fileConfig(json({ openrouterModels: [' , '] }), EMPTY)).cfg)
+  })
+
+  test('the two filters resolve independently', async () => {
+    const { cfg } = await fileConfig(json({ openrouterModels: ['amazon'] }), { ...EMPTY, openrouterProviders: ['amazon-bedrock'] })
+    expect(cfg.openrouterFilter).toEqual({ kind: 'only', slugs: ['amazon-bedrock'] })
+    expect(cfg.openrouterModels).toEqual(only('amazon'))
+    const m = await fileConfig(json({ openrouterProviders: ['x-ai'] }), EMPTY)
+    expect(m.cfg.openrouterModels).toEqual({ kind: 'none' })
+  })
+
+  test('a key pasted into the list is dropped without being quoted, in any letter case', async () => {
+    const KEY = 'Sk-Or-Test-Key-9876'
+    const env = { keys: {}, customKeys: new Map(), rawKeys: [KEY], warnings: [] }
+    const c = buildConfig(env, { ...EMPTY, openrouterModels: [KEY.toLowerCase(), 'amazon'] })
+    expect(c.openrouterModels).toEqual(only('amazon'))
+    expect(c.warnings).toEqual(['openrouterModels entry 1 skipped: it is a configured API key, not a model entry'])
+    undetermined(buildConfig(env, { ...EMPTY, openrouterModels: [KEY] }))
+  })
+
+  test('modelAllowed: none allows, only matches an author or an exact id, undetermined refuses', () => {
+    expect(modelAllowed({ kind: 'none' }, 'any/model')).toBe(true)
+    expect(modelAllowed({ kind: 'undetermined', reason: 'x' }, 'any/model')).toBe(false)
+    const f: OpenRouterModelFilter = { kind: 'only', entries: ['amazon', 'meta-llama/llama-3.1'] }
+    expect(modelAllowed(f, 'amazon/ergo-1.0')).toBe(true)
+    expect(modelAllowed(f, 'Amazon/Ergo-1.0')).toBe(true)
+    expect(modelAllowed(f, 'amazonx/ergo')).toBe(false)
+    expect(modelAllowed(f, 'amazon')).toBe(false)
+    expect(modelAllowed(f, 'meta-llama/llama-3.1')).toBe(true)
+    expect(modelAllowed(f, 'meta-llama/llama-3.1:free')).toBe(false)
+    expect(modelAllowed(f, 'meta-llama/llama-3.2')).toBe(false)
+    expect(modelAllowed(f, 'openrouter/auto')).toBe(false)
+  })
+
+  test('withFileUnchecked: each filter undetermined unless its own option decides it', () => {
+    const base = buildConfig({ keys: {}, customKeys: new Map(), rawKeys: [], warnings: [] }, EMPTY)
+    const both = withFileUnchecked(base, EMPTY)
+    expect(both.openrouterFilter).toEqual({ kind: 'undetermined', reason: 'config file check timed out' })
+    expect(both.openrouterModels).toEqual({ kind: 'undetermined', reason: 'config file check timed out' })
+    const hostsOpt = { ...EMPTY, openrouterProviders: ['amazon-bedrock'] }
+    const a = withFileUnchecked(buildConfig({ keys: {}, customKeys: new Map(), rawKeys: [], warnings: [] }, hostsOpt), hostsOpt)
+    expect(a.openrouterFilter).toEqual({ kind: 'only', slugs: ['amazon-bedrock'] })
+    expect(a.openrouterModels.kind).toBe('undetermined')
+    const modelsOpt = { ...EMPTY, openrouterModels: ['amazon'] }
+    const b = withFileUnchecked(buildConfig({ keys: {}, customKeys: new Map(), rawKeys: [], warnings: [] }, modelsOpt), modelsOpt)
+    expect(b.openrouterModels).toEqual(only('amazon'))
+    expect(b.openrouterFilter.kind).toBe('undetermined')
+    // An invalid but non-empty option still decides (it is undetermined on its own).
+    const badOpt = { ...EMPTY, openrouterModels: ['!!'] }
+    expect(withFileUnchecked(buildConfig({ keys: {}, customKeys: new Map(), rawKeys: [], warnings: [] }, badOpt), badOpt).openrouterModels).toEqual({ kind: 'undetermined', reason: 'every openrouterModels entry is invalid' })
   })
 })

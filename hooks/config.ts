@@ -3,7 +3,8 @@
 //
 // Sources: `register` options (/config, /plugin configure), env, and the
 // plugin's own JSON file `${CLAUDE_CONFIG_DIR or HOME/.claude}/provider-router.json`
-// (customEndpoints, contextWindows, autoModeClassifier, openrouterProviders;
+// (customEndpoints, contextWindows, autoModeClassifier, openrouterProviders,
+// openrouterModels;
 // never keys).
 // Options and env are read once per module load (a /config change reloads
 // the module); the env part, keys included, is kept across file re-reads.
@@ -19,7 +20,8 @@
 // good file's values with the classifier off. Key fields in the file are
 // ignored with a warning, unknown fields warn.
 //
-// The openrouterProviders filter fails closed (openrouterFilterOf): an option
+// The openrouterProviders (hosts) and openrouterModels (authors / model ids)
+// filters fail closed alike (openrouterFilterOf, openrouterModelsOf): an option
 // wins; else a never-read file, or a bad one (an earlier good version's
 // filter is not kept, unlike the lists above), or a field that is not a list
 // or has no valid entry, is `undetermined` (openrouter: requests refused),
@@ -49,6 +51,13 @@ export type OpenRouterFilter =
   // Configured but not determinable: openrouter: requests are refused.
   | { kind: 'undetermined'; reason: string }
 
+// The model allow-list of openrouter: requests: an author (`amazon`) or an
+// exact model id (`amazon/ergo-1.0`); fails closed like OpenRouterFilter.
+export type OpenRouterModelFilter =
+  | { kind: 'none' }
+  | { kind: 'only'; entries: string[] }
+  | { kind: 'undetermined'; reason: string }
+
 export type Config = {
   keys: Partial<Record<KeyedProvider, string>>
   custom: Map<string, CustomEndpoint>
@@ -57,6 +66,8 @@ export type Config = {
   autoModeClassifier: boolean
   // The hosting-provider filter of openrouter: requests; see openrouterFilterOf.
   openrouterFilter: OpenRouterFilter
+  // The model allow-list of openrouter: requests; see openrouterModelsOf.
+  openrouterModels: OpenRouterModelFilter
   warnings: string[]
   // Every key value read, also those not in use (EnvPart.rawKeys); only for
   // refusing a value that contains one (config-edit.ts), never shown.
@@ -169,14 +180,14 @@ export const CONFIG_FILE_MAX_BYTES = 4 * 1024 * 1024
 export const CONFIG_FILE_TIMEOUT_MS = 1000
 
 const FILE_LABEL = CONFIG_FILE_NAME
-const FILE_FIELDS = new Set(['customEndpoints', 'contextWindows', 'autoModeClassifier', 'openrouterProviders'])
+const FILE_FIELDS = new Set(['customEndpoints', 'contextWindows', 'autoModeClassifier', 'openrouterProviders', 'openrouterModels'])
 const KEY_FIELDS = new Set(Object.values(KEY_SOURCES).map(s => s.field))
 
 // `unread`: never checked (or every check timed out) this module load.
 export type ConfigFileStatus = 'unread' | 'missing' | 'loaded' | 'error'
 
 // A good file's fields (only the known ones) and its warnings.
-export type FileValues = { fields: { customEndpoints?: unknown; contextWindows?: unknown; autoModeClassifier?: unknown; openrouterProviders?: unknown }; warnings: string[] }
+export type FileValues = { fields: { customEndpoints?: unknown; contextWindows?: unknown; autoModeClassifier?: unknown; openrouterProviders?: unknown; openrouterModels?: unknown }; warnings: string[] }
 
 // The file's state for one module load. `path` is resolved once; `mtimeMs` is
 // that of the version last checked (good or bad); `good` the last good
@@ -221,10 +232,10 @@ export function parseConfigFile(text: string): { ok: true; values: FileValues } 
     } else if (k === 'autoModeClassifier') {
       fields.autoModeClassifier = v
       if (!knownSwitch(v)) warnings.push(`${FILE_LABEL}: autoModeClassifier: expected true or false; the classifier is off`)
-    } else if (k === 'openrouterProviders') {
+    } else if (k === 'openrouterProviders' || k === 'openrouterModels') {
       // Kept raw: a value that is not a list must resolve to `undetermined`.
-      fields.openrouterProviders = v
-      if (!Array.isArray(v)) warnings.push(`${FILE_LABEL}: openrouterProviders: expected a list of strings; openrouter: requests are refused`)
+      fields[k] = v
+      if (!Array.isArray(v)) warnings.push(`${FILE_LABEL}: ${k}: expected a list of strings; openrouter: requests are refused`)
     } else if (!Array.isArray(v)) {
       warnings.push(`${FILE_LABEL}: ${k}: expected a list of strings; ignored`)
     } else {
@@ -432,31 +443,41 @@ function listSource(options: Options, field: 'customEndpoints' | 'contextWindows
 // 64 characters.
 const SLUG_RE = /^[a-z0-9._/-]{1,64}$/
 
-// The filter entries as slugs: trimmed, lowercased, `zai` as `z-ai`, deduped;
-// an entry that is not a slug (or not a string) is dropped with a warning.
+// A model filter entry: an author (`amazon`) or an author/model id
+// (`amazon/ergo-1.0`, `x/y:free`).
+const MODEL_ENTRY_RE = /^[a-z0-9._-]{1,64}(\/[a-z0-9._:-]{1,128})?$/
+
+// What one filter field accepts; `what` completes the warning text.
+type EntryKind = { re: RegExp; what: string; example: string; alias?: (slug: string) => string }
+
+const PROVIDER_ENTRY: EntryKind = { re: SLUG_RE, what: 'provider slug', example: 'z-ai', alias: s => (s === 'zai' ? 'z-ai' : s) }
+const MODEL_ENTRY: EntryKind = { re: MODEL_ENTRY_RE, what: 'model entry', example: 'amazon or amazon/ergo-1.0' }
+
+// The filter entries: trimmed, lowercased, deduped; an entry that does not
+// match `kind` (or is not a string) is dropped with a warning.
 // `secrets`: every key value read (EnvPart.rawKeys). An entry equal to one in any letter case
 // (a key pasted into the list) is dropped with a warning that does not quote
-// it: lowercased, it would pass as a slug, be sent to OpenRouter and shown by
+// it: lowercased, it would pass as an entry, be sent to OpenRouter and shown by
 // /providers, and `redact` (case-sensitive) would miss it.
-export function normalizeProviderSlugs(items: readonly unknown[], label: string, warnings: string[], secrets: readonly string[] = []): string[] {
+function normalizeEntries(items: readonly unknown[], label: string, warnings: string[], secrets: readonly string[], kind: EntryKind): string[] {
   const keys = secrets.map(k => k.trim().toLowerCase()).filter(Boolean)
-  const slugs: string[] = []
+  const entries: string[] = []
   // Each string item is split (`a, b`); one that yields no piece, or is not a
   // string, stays one invalid entry. A whole item equal to a key is dropped
-  // before the split, so a key holding a separator is not cut into slugs.
+  // before the split, so a key holding a separator is not cut into entries.
   let n = 0
-  const take = (slug: string) => {
+  const take = (entry: string) => {
     n++
-    if (slug && keys.includes(slug)) {
-      warnings.push(`${label} entry ${n} skipped: it is a configured API key, not a provider slug`)
+    if (entry && keys.includes(entry)) {
+      warnings.push(`${label} entry ${n} skipped: it is a configured API key, not a ${kind.what}`)
       return
     }
-    if (slug === 'zai') slug = 'z-ai'
-    if (!SLUG_RE.test(slug)) {
-      warnings.push(`${label} entry ${n} skipped: expected a provider slug like z-ai`)
+    if (kind.alias) entry = kind.alias(entry)
+    if (!kind.re.test(entry)) {
+      warnings.push(`${label} entry ${n} skipped: expected a ${kind.what} like ${kind.example}`)
       return
     }
-    if (!slugs.includes(slug)) slugs.push(slug)
+    if (!entries.includes(entry)) entries.push(entry)
   }
   for (const raw of items) {
     const whole = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
@@ -468,10 +489,22 @@ export function normalizeProviderSlugs(items: readonly unknown[], label: string,
     if (pieces.length === 0) take('')
     else pieces.forEach(take)
   }
-  return slugs
+  return entries
 }
 
-// The openrouterProviders filter; fails closed (rules in the header).
+// The filter entries as slugs: `zai` as `z-ai`; see normalizeEntries.
+export function normalizeProviderSlugs(items: readonly unknown[], label: string, warnings: string[], secrets: readonly string[] = []): string[] {
+  return normalizeEntries(items, label, warnings, secrets, PROVIDER_ENTRY)
+}
+
+// The model filter entries; see normalizeEntries.
+export function normalizeModelEntries(items: readonly unknown[], label: string, warnings: string[], secrets: readonly string[] = []): string[] {
+  return normalizeEntries(items, label, warnings, secrets, MODEL_ENTRY)
+}
+
+type Resolved = { kind: 'none' } | { kind: 'only'; items: string[] } | { kind: 'undetermined'; reason: string }
+
+// One filter field's resolution; fails closed (rules in the header).
 // 1. A non-empty option is normalized; no valid entry is `undetermined`, and
 //    so is an option that is neither a list nor a string (a blank string is unset).
 // 2. Else a never-read file, or a bad one (even after a good version), is
@@ -479,38 +512,63 @@ export function normalizeProviderSlugs(items: readonly unknown[], label: string,
 // 3. Else a file field that is present: not a list, or non-empty with no valid
 //    entry, is `undetermined`; `[]` is `none`; otherwise `only`.
 // 4. Else `none`.
-// `secrets`: every key value read (see normalizeProviderSlugs).
-export function openrouterFilterOf(options: Options, file: ConfigFile | undefined, warnings: string[], secrets: readonly string[] = []): OpenRouterFilter {
-  const opt: unknown = options.openrouterProviders
+function resolveFilter(field: 'openrouterProviders' | 'openrouterModels', options: Options, file: ConfigFile | undefined, warnings: string[], secrets: readonly string[]): Resolved {
+  const kind = field === 'openrouterProviders' ? PROVIDER_ENTRY : MODEL_ENTRY
+  const opt: unknown = options[field]
   if (opt !== undefined && !Array.isArray(opt) && typeof opt !== 'string') {
-    warnings.push('openrouterProviders: expected a list of strings; openrouter: requests are refused')
-    return { kind: 'undetermined', reason: 'openrouterProviders is not a list' }
+    warnings.push(`${field}: expected a list of strings; openrouter: requests are refused`)
+    return { kind: 'undetermined', reason: `${field} is not a list` }
   }
   const own = Array.isArray(opt) ? opt : typeof opt === 'string' && opt.trim() ? [opt] : []
-  const resolve = (items: readonly unknown[], label: string, none: string): OpenRouterFilter => {
-    const slugs = normalizeProviderSlugs(items, label, warnings, secrets)
-    return slugs.length > 0 ? { kind: 'only', slugs } : { kind: 'undetermined', reason: none }
+  const resolve = (items: readonly unknown[], label: string, none: string): Resolved => {
+    const entries = normalizeEntries(items, label, warnings, secrets, kind)
+    return entries.length > 0 ? { kind: 'only', items: entries } : { kind: 'undetermined', reason: none }
   }
-  if (own.length > 0) return resolve(own, 'openrouterProviders', 'every openrouterProviders entry is invalid')
+  if (own.length > 0) return resolve(own, field, `every ${field} entry is invalid`)
   if (!file) return { kind: 'none' }
   if (file.status === 'unread') return { kind: 'undetermined', reason: 'config file not read yet' }
   // As strict as the classifier rule: an earlier good version never decides.
   if (file.status === 'error') return { kind: 'undetermined', reason: 'config file unreadable' }
   const fields = file.status === 'missing' ? undefined : file.good?.fields
-  if (!fields || !('openrouterProviders' in fields)) return { kind: 'none' }
-  const raw = fields.openrouterProviders
-  if (!Array.isArray(raw)) return { kind: 'undetermined', reason: `${FILE_LABEL} openrouterProviders is not a list` }
+  if (!fields || !(field in fields)) return { kind: 'none' }
+  const raw = fields[field]
+  if (!Array.isArray(raw)) return { kind: 'undetermined', reason: `${FILE_LABEL} ${field} is not a list` }
   if (raw.length === 0) return { kind: 'none' }
-  return resolve(raw, `${FILE_LABEL} openrouterProviders`, `every ${FILE_LABEL} openrouterProviders entry is invalid`)
+  return resolve(raw, `${FILE_LABEL} ${field}`, `every ${FILE_LABEL} ${field} entry is invalid`)
+}
+
+// The openrouterProviders (hosts) filter; see resolveFilter.
+// `secrets`: every key value read (see normalizeEntries).
+export function openrouterFilterOf(options: Options, file: ConfigFile | undefined, warnings: string[], secrets: readonly string[] = []): OpenRouterFilter {
+  const r = resolveFilter('openrouterProviders', options, file, warnings, secrets)
+  return r.kind === 'only' ? { kind: 'only', slugs: r.items } : r
+}
+
+// The openrouterModels (authors / model ids) allow-list; same rules.
+export function openrouterModelsOf(options: Options, file: ConfigFile | undefined, warnings: string[], secrets: readonly string[] = []): OpenRouterModelFilter {
+  const r = resolveFilter('openrouterModels', options, file, warnings, secrets)
+  return r.kind === 'only' ? { kind: 'only', entries: r.items } : r
+}
+
+// Whether a model id passes the allow-list: an author entry matches the
+// author's models, an entry with a `/` the exact id; both lowercased.
+export function modelAllowed(filter: OpenRouterModelFilter, model: string): boolean {
+  if (filter.kind !== 'only') return filter.kind === 'none'
+  const id = model.toLowerCase()
+  return filter.entries.some(e => (e.includes('/') ? id === e : id.startsWith(`${e}/`)))
 }
 
 // `cfg` for a step whose file check did not finish in time (refreshWithin
-// returned false): the file's last state may be stale, so the filter is
-// `undetermined` unless the option decides it (a non-empty list, valid or
+// returned false): the file's last state may be stale, so each filter is
+// `undetermined` unless its own option decides it (a non-empty list, valid or
 // not). Nothing else changes: the classifier has its own rule (register.ts).
 export function withFileUnchecked(cfg: Config, options: Options): Config {
-  if (openrouterFilterOf(options, undefined, []).kind !== 'none') return cfg
-  return { ...cfg, openrouterFilter: { kind: 'undetermined', reason: 'config file check timed out' } }
+  const unchecked = { kind: 'undetermined', reason: 'config file check timed out' } as const
+  return {
+    ...cfg,
+    ...(openrouterFilterOf(options, undefined, []).kind === 'none' ? { openrouterFilter: unchecked } : {}),
+    ...(openrouterModelsOf(options, undefined, []).kind === 'none' ? { openrouterModels: unchecked } : {}),
+  }
 }
 
 // One customEndpoints entry `name=url`: the name and the URL (trailing `/`
@@ -565,8 +623,9 @@ export function buildConfig(env: EnvPart, options: Options, file?: ConfigFile): 
 
   // Every key value read, also those not in use (secretsOf lists only those in use).
   const openrouterFilter = openrouterFilterOf(options, file, warnings, env.rawKeys)
+  const openrouterModels = openrouterModelsOf(options, file, warnings, env.rawKeys)
 
-  const cfg: Config = { keys: env.keys, custom, contextWindows, autoModeClassifier: classifierOn(options, file), openrouterFilter, warnings, rawKeys: env.rawKeys }
+  const cfg: Config = { keys: env.keys, custom, contextWindows, autoModeClassifier: classifierOn(options, file), openrouterFilter, openrouterModels, warnings, rawKeys: env.rawKeys }
   const secrets = secretsOf(cfg)
   cfg.warnings = warnings.map(w => redact(w, secrets))
   if (file) cfg.file = { path: file.path, status: file.status, ...(file.error ? { error: file.error } : {}) }

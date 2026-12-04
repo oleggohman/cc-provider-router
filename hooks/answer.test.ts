@@ -467,6 +467,49 @@ describe('providerSend: openrouter', () => {
     expect(threads.size).toBe(0)
   })
 
+  test('models filter: an author entry and an exact id are sent; a model outside is refused, zero network calls', async () => {
+    const p = provider([{ status: 200, text: textReply('X') }, { status: 200, text: textReply('Y') }])
+    const author = providerSend({ provider: 'openrouter', model: 'amazon/ergo-1.0' }, cfg({ openrouter: ORK }, { openrouterModels: { kind: 'only', entries: ['amazon'] } }), undefined, p.fetch)
+    expect(author.ok).toBe(true)
+    if (author.ok) expect((await author.send({ ...REQ, model: 'amazon/ergo-1.0' })).ok).toBe(true)
+    const exact = providerSend({ provider: 'openrouter', model: 'z-ai/glm-4.6' }, cfg({ openrouter: ORK }, { openrouterModels: { kind: 'only', entries: ['z-ai/glm-4.6'] } }), undefined, p.fetch)
+    expect(exact.ok).toBe(true)
+    if (exact.ok) expect((await exact.send(REQ)).ok).toBe(true)
+    expect(p.calls.length).toBe(2)
+    const q = provider([{ status: 200, text: textReply('X') }])
+    for (const [model, entries] of [['z-ai/glm-4.6', ['amazon']], ['amazon/ergo-1.0:free', ['amazon/ergo-1.0']], ['openrouter/auto', ['amazon']], ['amazonx/m', ['amazon']]] as const) {
+      const t = providerSend({ provider: 'openrouter', model }, cfg({ openrouter: ORK }, { openrouterModels: { kind: 'only', entries: [...entries] } }), 'high', q.fetch)
+      expect(t.ok).toBe(false)
+      if (!t.ok) expect(t.message).toBe(`openrouter model ${model} is not in openrouterModels; request refused`)
+    }
+    expect(q.calls.length).toBe(0)
+  })
+
+  test('models filter undetermined: local refusal naming the reason, zero fetch calls', async () => {
+    const p = provider([{ status: 200, text: textReply('X') }])
+    const t = providerSend(OR, cfg({ openrouter: ORK }, { openrouterModels: { kind: 'undetermined', reason: 'config file unreadable' } }), 'high', p.fetch)
+    expect(t.ok).toBe(false)
+    if (!t.ok) expect(t.message).toBe('openrouter models filter undetermined: config file unreadable; requests are refused until it is resolved')
+    expect(p.calls.length).toBe(0)
+  })
+
+  test('models filter refusal at capture: answerShadow stages the error, zero network calls, nothing kept', async () => {
+    resetShadow()
+    const p = provider([{ status: 200, text: textReply('X') }])
+    const threads = new Map<string, ThreadState>()
+    const step = stepOf(
+      { route: OR, event: { model: 'openrouter:z-ai/glm-4.6' }, config: cfg({ openrouter: ORK }, { openrouterModels: { kind: 'only', entries: ['amazon'] } }) },
+      threads,
+    )
+    const job = capturedJob()
+    expect(await answerShadow(job, createBody, step, ioOf(p.fetch))).toBe(stubSse())
+    expect(p.calls.length).toBe(0)
+    expect(job.outcome?.kind === 'error' && job.outcome.error.text).toContain('is not in openrouterModels')
+    expect(job.outcome?.kind === 'error' && job.outcome.error.text).not.toContain(ORK)
+    expect(job.sent).toBeUndefined()
+    expect(threads.size).toBe(0)
+  })
+
   test('a routed shadow model is refused before any send, zero network calls', async () => {
     resetShadow()
     const p = provider([{ status: 200, text: textReply('X') }])

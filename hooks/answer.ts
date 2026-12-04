@@ -27,7 +27,7 @@
 
 import { raceCall, type AdapterResult, type Fetch, type Sleep } from './call.ts'
 import type { Reply } from './chunks.ts'
-import { missingKeyMessage, secretsOf, type Config } from './config.ts'
+import { missingKeyMessage, modelAllowed, secretsOf, type Config } from './config.ts'
 import { withContextHint } from './context.ts'
 import { localError, type ErrorReply } from './errors.ts'
 import { maxOutputTokens } from './limits.ts'
@@ -131,6 +131,10 @@ export function providerSend(route: Route, cfg: Config, effort: string | number 
     // Fails closed: a filter that was configured but cannot be determined sends nothing.
     const filter = cfg.openrouterFilter
     if (filter.kind === 'undetermined') return { ok: false, message: `openrouter filter undetermined: ${filter.reason}; requests are refused until it is resolved` }
+    // The model allow-list fails closed too: undetermined, or a model outside it, sends nothing.
+    const models = cfg.openrouterModels
+    if (models.kind === 'undetermined') return { ok: false, message: `openrouter models filter undetermined: ${models.reason}; requests are refused until it is resolved` }
+    if (!modelAllowed(models, route.model)) return { ok: false, message: `openrouter model ${route.model} is not in openrouterModels; request refused` }
     const extra = openrouterFields(route.model, filter.kind === 'only' ? filter.slugs : [], effort)
     return { ok: true, baseUrl: row.baseUrl, send: request => anthropicComplete(fetch, request, row, apiKey, secrets, undefined, extra) }
   }
