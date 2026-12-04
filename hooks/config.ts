@@ -121,6 +121,21 @@ function list(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
 }
 
+// How a settings string (`/plugin config` stores a `multiple` field as one
+// plain string) is split into entries: `slug` on commas and whitespace,
+// `windows` on every comma and newline (a model id never holds either),
+// `endpoints` on newlines and on a comma followed by `name=` (a comma inside
+// a URL path stays). Blank pieces are dropped.
+export type SplitKind = 'slug' | 'windows' | 'endpoints'
+
+export function splitList(text: string, kind: SplitKind): string[] {
+  const pieces =
+    kind === 'slug' ? text.split(/[\s,]+/)
+    : kind === 'windows' ? text.split(/[,\n]/)
+    : text.split(/\r?\n/).flatMap(line => line.split(/,\s*(?=[A-Za-z0-9_-]+=)/))
+  return pieces.map(x => x.trim()).filter(Boolean)
+}
+
 // A trimmed `name=value` entry split at its first (or last) `=`; both parts
 // are '' when there is no `=` or nothing before it.
 function splitPair(raw: string, at: 'first' | 'last'): { name: string; value: string } {
@@ -398,11 +413,19 @@ export async function loadEnv($: Env, options: Options): Promise<EnvPart> {
 }
 
 // A list option when non-empty, else the file's list; `label` names the
-// source in warnings.
-function listSource(options: Options, field: 'customEndpoints' | 'contextWindows', file?: ConfigFile): { items: string[]; label: string } {
-  const own = list(options[field])
-  if (own.length > 0 || !file || file.status === 'missing') return { items: own, label: field }
-  return { items: list(file.good?.fields[field]), label: `${FILE_LABEL} ${field}` }
+// source in warnings. A settings string is split by `splitList`; when the file
+// holds a non-empty list of the field too, a warning names both sources.
+function listSource(options: Options, field: 'customEndpoints' | 'contextWindows', file: ConfigFile | undefined, warnings: string[]): { items: string[]; label: string } {
+  const raw = options[field]
+  const own = typeof raw === 'string' ? splitList(raw, field === 'contextWindows' ? 'windows' : 'endpoints') : list(raw)
+  const fileList = !file || file.status === 'missing' ? [] : list(file.good?.fields[field])
+  if (own.length > 0 || !file || file.status === 'missing') {
+    if (typeof raw === 'string' && own.length > 0 && fileList.length > 0) {
+      warnings.push(`${field}: the settings value is used; ${FILE_LABEL} also holds ${field}, which is ignored`)
+    }
+    return { items: own, label: field }
+  }
+  return { items: fileList, label: `${FILE_LABEL} ${field}` }
 }
 
 // A provider slug as OpenRouter writes it (`z-ai`, `deepinfra/fp8`), at most
@@ -418,19 +441,33 @@ const SLUG_RE = /^[a-z0-9._/-]{1,64}$/
 export function normalizeProviderSlugs(items: readonly unknown[], label: string, warnings: string[], secrets: readonly string[] = []): string[] {
   const keys = secrets.map(k => k.trim().toLowerCase()).filter(Boolean)
   const slugs: string[] = []
-  items.forEach((raw, i) => {
-    let slug = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+  // Each string item is split (`a, b`); one that yields no piece, or is not a
+  // string, stays one invalid entry. A whole item equal to a key is dropped
+  // before the split, so a key holding a separator is not cut into slugs.
+  let n = 0
+  const take = (slug: string) => {
+    n++
     if (slug && keys.includes(slug)) {
-      warnings.push(`${label} entry ${i + 1} skipped: it is a configured API key, not a provider slug`)
+      warnings.push(`${label} entry ${n} skipped: it is a configured API key, not a provider slug`)
       return
     }
     if (slug === 'zai') slug = 'z-ai'
     if (!SLUG_RE.test(slug)) {
-      warnings.push(`${label} entry ${i + 1} skipped: expected a provider slug like z-ai`)
+      warnings.push(`${label} entry ${n} skipped: expected a provider slug like z-ai`)
       return
     }
     if (!slugs.includes(slug)) slugs.push(slug)
-  })
+  }
+  for (const raw of items) {
+    const whole = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+    if (whole && keys.includes(whole)) {
+      take(whole)
+      continue
+    }
+    const pieces = typeof raw === 'string' ? splitList(raw.toLowerCase(), 'slug') : []
+    if (pieces.length === 0) take('')
+    else pieces.forEach(take)
+  }
   return slugs
 }
 
@@ -501,7 +538,7 @@ export function buildConfig(env: EnvPart, options: Options, file?: ConfigFile): 
   const warnings = [...env.warnings]
 
   const custom = new Map<string, CustomEndpoint>()
-  const endpoints = listSource(options, 'customEndpoints', file)
+  const endpoints = listSource(options, 'customEndpoints', file, warnings)
   endpoints.items.forEach((raw, i) => {
     const e = endpointEntry(raw)
     if (!e.ok) {
@@ -513,7 +550,7 @@ export function buildConfig(env: EnvPart, options: Options, file?: ConfigFile): 
 
   // Exact-id entries; the built-in windows are in limits.ts.
   const contextWindows = new Map<string, number>()
-  const windows = listSource(options, 'contextWindows', file)
+  const windows = listSource(options, 'contextWindows', file, warnings)
   windows.items.forEach((raw, i) => {
     const w = windowEntry(raw)
     if (!w.ok) {

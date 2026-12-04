@@ -15,6 +15,8 @@ import {
   withFileUnchecked,
   type ConfigFile,
 } from './config.ts'
+import { providerSend } from './answer.ts'
+import { provider } from '../tests/harness.ts'
 
 // A stand-in for `$` that holds only `env`: touching any other noun throws,
 // which proves config comes from options + env alone. (The test kit's `$` is
@@ -580,7 +582,7 @@ describe('openrouterProviders filter', () => {
   })
 
   test('an invalid entry among valid ones is dropped with a warning', async () => {
-    const { cfg } = await fileConfig(undefined, { ...EMPTY, openrouterProviders: ['openai', 'bad slug!', 'x-ai'] })
+    const { cfg } = await fileConfig(undefined, { ...EMPTY, openrouterProviders: ['openai', 'bad!slug', 'x-ai'] })
     expect(cfg.openrouterFilter).toEqual(only('openai', 'x-ai'))
     expect(cfg.warnings).toEqual(['openrouterProviders entry 2 skipped: expected a provider slug like z-ai'])
   })
@@ -614,13 +616,13 @@ describe('openrouterProviders filter', () => {
   })
 
   test('file entry warnings name the file', async () => {
-    const { cfg } = await fileConfig(json({ openrouterProviders: ['openai', 'No Good'] }), EMPTY)
+    const { cfg } = await fileConfig(json({ openrouterProviders: ['openai', 'No!Good'] }), EMPTY)
     expect(cfg.openrouterFilter).toEqual(only('openai'))
     expect(cfg.warnings).toEqual(['provider-router.json openrouterProviders entry 2 skipped: expected a provider slug like z-ai'])
   })
 
   test('fail closed: every option entry invalid', async () => {
-    const { cfg } = await fileConfig(undefined, { ...EMPTY, openrouterProviders: ['!!', 'a b'] })
+    const { cfg } = await fileConfig(undefined, { ...EMPTY, openrouterProviders: ['!!', 'a!b'] })
     undetermined(cfg)
     expect((cfg.openrouterFilter as any).reason).toContain('openrouterProviders')
   })
@@ -781,5 +783,79 @@ describe('openrouterProviders filter', () => {
     const { cfg } = await fileConfig(undefined, { ...EMPTY, openrouterProviders: [ok, 'b'.repeat(65)] })
     expect(cfg.openrouterFilter).toEqual(only(ok))
     expect(cfg.warnings).toEqual(['openrouterProviders entry 2 skipped: expected a provider slug like z-ai'])
+  })
+})
+
+describe('multi-value settings', () => {
+  const only = (...slugs: string[]) => ({ kind: 'only', slugs })
+  const undetermined = (cfg: any) => expect(cfg.openrouterFilter.kind).toBe('undetermined')
+  const fileOf = (v: unknown) => json({ openrouterProviders: v })
+
+  test('openrouterProviders: option string, array entry and file entry split on commas and whitespace', async () => {
+    expect((await fileConfig(undefined, { ...EMPTY, openrouterProviders: 'amazon, amazon-bedrock' })).cfg.openrouterFilter).toEqual(only('amazon', 'amazon-bedrock'))
+    expect((await fileConfig(undefined, { ...EMPTY, openrouterProviders: ['a,b'] })).cfg.openrouterFilter).toEqual(only('a', 'b'))
+    expect((await fileConfig(undefined, { ...EMPTY, openrouterProviders: ['a', 'b c'] })).cfg.openrouterFilter).toEqual(only('a', 'b', 'c'))
+    expect((await fileConfig(fileOf(['a b']), EMPTY)).cfg.openrouterFilter).toEqual(only('a', 'b'))
+    expect((await fileConfig(fileOf(['x,y', 'x']), EMPTY)).cfg.openrouterFilter).toEqual(only('x', 'y'))
+  })
+
+  test('a blank option string is none; a separators-only value is undetermined', async () => {
+    expect((await fileConfig(undefined, { ...EMPTY, openrouterProviders: '   ' })).cfg.openrouterFilter).toEqual({ kind: 'none' })
+    undetermined((await fileConfig(undefined, { ...EMPTY, openrouterProviders: ' , ' })).cfg)
+    undetermined((await fileConfig(undefined, { ...EMPTY, openrouterProviders: [' , '] })).cfg)
+    undetermined((await fileConfig(fileOf([' , ']), EMPTY)).cfg)
+  })
+
+  test('a separators-only value refuses the request with zero network calls', async () => {
+    const env = fakeEnv({ OPENROUTER_API_KEY: 'k-or-test-1' })
+    const c = await loadConfig(env, { ...EMPTY, openrouterProviders: ' , ' })
+    expect(c.openrouterFilter.kind).toBe('undetermined')
+    const p = provider([{ status: 200, text: '{}' }])
+    const t = providerSend({ provider: 'openrouter', model: 'amazon/ergo-1.0' }, c, undefined, p.fetch)
+    expect(t.ok).toBe(false)
+    expect(p.calls.length).toBe(0)
+  })
+
+  test('a key inside a comma list is dropped without quoting it', async () => {
+    const KEYV = 'k-or-Secret-9'
+    const e = await loadEnv(fakeEnv({ OPENROUTER_API_KEY: KEYV }), EMPTY)
+    const cfg = buildConfig(e, { ...EMPTY, openrouterProviders: `amazon, ${KEYV}, x-ai` })
+    expect(cfg.openrouterFilter).toEqual(only('amazon', 'x-ai'))
+    expect(cfg.warnings).toEqual(['openrouterProviders entry 2 skipped: it is a configured API key, not a provider slug'])
+    expect(JSON.stringify(cfg.warnings).toLowerCase()).not.toContain(KEYV.toLowerCase())
+  })
+
+  test('contextWindows and customEndpoints settings strings are used', async () => {
+    const { cfg } = await fileConfig(undefined, { ...EMPTY, contextWindows: 'probe-model=100000', customEndpoints: 'a=https://x/v1, b=https://y/v1' })
+    expect(cfg.contextWindows.get('probe-model')).toBe(100000)
+    expect([...cfg.custom.entries()].map(([n, v]) => [n, v.url])).toEqual([['a', 'https://x/v1'], ['b', 'https://y/v1']])
+    expect(cfg.warnings).toEqual([])
+  })
+
+  test('contextWindows string: every comma and newline splits', async () => {
+    const { cfg } = await fileConfig(undefined, { ...EMPTY, contextWindows: 'a=1, openrouter:amazon/ergo-1.0=1000000, zai:glm-5.4[1m]=1000000' })
+    expect([...cfg.contextWindows.entries()]).toEqual([['a', 1], ['openrouter:amazon/ergo-1.0', 1000000], ['zai:glm-5.4[1m]', 1000000]])
+    const nl = await fileConfig(undefined, { ...EMPTY, contextWindows: 'a=1\nb=2' })
+    expect([...nl.cfg.contextWindows.keys()]).toEqual(['a', 'b'])
+  })
+
+  test('a comma inside a URL path survives as a settings string and as a file entry', async () => {
+    const s = await fileConfig(undefined, { ...EMPTY, customEndpoints: 'a=https://x/v1,beta/y, b=https://y/v1\nc=https://z/q' })
+    expect([...s.cfg.custom.entries()].map(([n, v]) => [n, v.url])).toEqual([['a', 'https://x/v1,beta/y'], ['b', 'https://y/v1'], ['c', 'https://z/q']])
+    const f = await fileConfig(json({ customEndpoints: ['a=https://x/v1,b=2/y'] }), {})
+    expect(f.cfg.custom.get('a')?.url).toBe('https://x/v1,b=2/y')
+    expect(f.cfg.warnings).toEqual([])
+  })
+
+  test('settings string + file list: the settings value wins with a warning naming both sources', async () => {
+    const { cfg } = await fileConfig(json({ contextWindows: ['old=5'], customEndpoints: ['f=https://f/v1'] }), { ...EMPTY, contextWindows: 'new=7', customEndpoints: 'g=https://g/v1' })
+    expect(cfg.contextWindows.get('new')).toBe(7)
+    expect(cfg.contextWindows.has('old')).toBe(false)
+    expect(cfg.warnings).toEqual([
+      'customEndpoints: the settings value is used; provider-router.json also holds customEndpoints, which is ignored',
+      'contextWindows: the settings value is used; provider-router.json also holds contextWindows, which is ignored',
+    ])
+    // No warning when the file holds none.
+    expect((await fileConfig(json({ contextWindows: [] }), { ...EMPTY, contextWindows: 'new=7' })).cfg.warnings).toEqual([])
   })
 })

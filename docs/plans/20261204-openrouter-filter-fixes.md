@@ -157,15 +157,15 @@ Fix: split multi-value strings everywhere; list real ids; add a separate
 - Modify: `hooks/config.ts`
 - Modify: `hooks/config.test.ts`
 
-- [ ] test: option string `"amazon, amazon-bedrock"`, array `["a,b"]`, file list `["a b"]` → `only [amazon, amazon-bedrock]`; blank string → none; `" , "` → undetermined
-- [ ] test: `contextWindows: "probe-model=100000"` string and `customEndpoints: "a=https://x/v1, b=https://y/v1"` are used
-- [ ] implement `splitList` and use it in `list()` / `openrouterFilterOf`
-- [ ] test: a key pasted inside a comma list is still dropped without quoting it
-- [ ] test: `" , "` as option, array entry and file entry stays undetermined; request refused with zero network
-- [ ] test: a comma inside a URL path survives as a settings string and as a file entry
-- [ ] test: settings string + file list → settings value plus a warning naming both sources
-- [ ] test: `contextWindows: "a=1, openrouter:amazon/ergo-1.0=1000000, zai:glm-5.4[1m]=1000000"` gives three entries
-- [ ] run tests - must pass before next task
+- [x] test: option string `"amazon, amazon-bedrock"`, array `["a,b"]`, file list `["a b"]` → `only [amazon, amazon-bedrock]`; blank string → none; `" , "` → undetermined
+- [x] test: `contextWindows: "probe-model=100000"` string and `customEndpoints: "a=https://x/v1, b=https://y/v1"` are used
+- [x] implement `splitList` and use it in `list()` / `openrouterFilterOf`
+- [x] test: a key pasted inside a comma list is still dropped without quoting it
+- [x] test: `" , "` as option, array entry and file entry stays undetermined; request refused with zero network
+- [x] test: a comma inside a URL path survives as a settings string and as a file entry
+- [x] test: settings string + file list → settings value plus a warning naming both sources
+- [x] test: `contextWindows: "a=1, openrouter:amazon/ergo-1.0=1000000, zai:glm-5.4[1m]=1000000"` gives three entries
+- [x] run tests - must pass before next task
 
 ### Task 2: List real OpenRouter ids
 **Files:**

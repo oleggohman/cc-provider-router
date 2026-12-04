@@ -71,11 +71,11 @@ describe('configShowText', () => {
   })
 
   test('dropped entries are counted, never quoted; a credentialed URL is not shown', () => {
-    const t = show({}, loaded({ customEndpoints: ['gw=https://user:hunter2pw@gw.example/v1', 'ok=http://ok.example/v1', 'nonsense'], contextWindows: ['bad=NaN'], openrouterProviders: ['amazon', 'NOT A SLUG!'] }))
+    const t = show({}, loaded({ customEndpoints: ['gw=https://user:hunter2pw@gw.example/v1', 'ok=http://ok.example/v1', 'nonsense'], contextWindows: ['bad=NaN'], openrouterProviders: ['amazon', 'NOT!A!SLUG'] }))
     expect(t).toContain('customEndpoints: ok=http://ok.example/v1 [file] (2 entries skipped)')
     expect(t).toContain('contextWindows: none [file] (1 entry skipped)')
     expect(t).toContain('openrouterProviders: only amazon [file] (1 entry skipped)')
-    for (const bad of ['hunter2pw', 'user:', 'nonsense', 'NaN', 'NOT A SLUG']) expect(t).not.toContain(bad)
+    for (const bad of ['hunter2pw', 'user:', 'nonsense', 'NaN', 'NOT!A!SLUG']) expect(t).not.toContain(bad)
   })
 
   test('a configured key never appears', () => {
