@@ -600,7 +600,10 @@ no provider is contacted, so nothing leaves and nothing is billed.
 
 Predicate (`isModelCheckRequest`, strict; a near miss is the plain refusal):
 engine origin; POST; URL exactly the Messages URL; exactly one
-`anthropic-beta` header without the classifier token; no agent header; body a
+`anthropic-beta` header holding a `claude-code-side-query-<date>` token and no
+classifier token (an empty header or one without that token is refused: the
+recorded request carries it, and without it any 1-token side request under a
+prefixed id would get the local 200); no agent header; body a
 plain object with required keys `model, max_tokens, messages, system` and
 optional only `data_flow, metadata`; `max_tokens === 1`; `model` a string,
 not the shadow model, not unprefixed; `system` a non-empty list of text

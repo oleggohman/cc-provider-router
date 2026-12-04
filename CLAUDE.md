@@ -126,7 +126,8 @@ are in `README.md`; the engine behaviour the design depends on is in
   `/model <id>`'s 1-token test request** (Claude Code 2.1.334), answered
   locally and never passed to `next`: strict predicate `isModelCheckRequest`
   in `shadow.ts` (engine origin, POST, exactly `MESSAGES_URL`, one
-  `anthropic-beta` header without the classifier token, no agent header, body
+  `anthropic-beta` header holding a `claude-code-side-query-<date>` token and
+  no classifier token, no agent header, body
   keys `model, max_tokens, messages, system` plus only `data_flow, metadata`,
   `max_tokens` 1, a non-shadow router-prefixed or malformed model, `system`
   text blocks, one user message of one text block of at most 64 characters,

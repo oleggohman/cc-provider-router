@@ -386,6 +386,9 @@ export function isClassifierRequest(e: FetchEvent, next: Origin): boolean {
 // Evaluated in rule 2 only, never from the `.catch`. Returns the requested
 // model id, or null when the request is not this shape. The model must be a
 // router-prefixed or malformed id (an unprefixed one is ordinary traffic).
+// The `anthropic-beta` header must hold a `claude-code-side-query-<date>`
+// token and no classifier token.
+const SIDE_QUERY_BETA = /^claude-code-side-query-\d{4}-\d{2}-\d{2}$/
 const MODEL_CHECK_REQUIRED = ['model', 'max_tokens', 'messages', 'system']
 const MODEL_CHECK_OPTIONAL = ['data_flow', 'metadata']
 const MODEL_CHECK_TEXT_MAX = 64
@@ -409,7 +412,9 @@ function isModelCheckRequest(e: FetchEvent, next: Origin): string | null {
   const betaKeys = Object.keys(headers).filter(k => k.toLowerCase() === 'anthropic-beta')
   if (betaKeys.length !== 1) return null
   const beta = headers[betaKeys[0]!]
-  if (typeof beta !== 'string' || beta.split(',').some(t => CLASSIFIER_BETA.test(t.trim()))) return null
+  if (typeof beta !== 'string') return null
+  const tokens = beta.split(',').map(t => t.trim())
+  if (!tokens.some(t => SIDE_QUERY_BETA.test(t)) || tokens.some(t => CLASSIFIER_BETA.test(t))) return null
   if (hasHeader(headers, 'x-claude-code-agent-id')) return null
   const body = parse(e.init?.body)
   if (!isPlain(body)) return null
