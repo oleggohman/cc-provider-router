@@ -52,6 +52,19 @@ describe('configShowText', () => {
     expect(t).not.toContain('b.example')
   })
 
+  test('a settings string for customEndpoints / contextWindows is labelled settings, with its skipped count', () => {
+    const t = show({ contextWindows: 'probe-model=100000, bad', customEndpoints: 'gw=http://gw.example/v1' }, loaded({ customEndpoints: ['b=http://b.example/v1'], contextWindows: ['m=1000'] }))
+    expect(t).toContain('customEndpoints: gw=http://gw.example/v1 [settings]')
+    expect(t).toContain('contextWindows: probe-model=100000 [settings] (1 entry skipped)')
+    expect(t).not.toContain('b.example')
+  })
+
+  test('a blank or separator-only settings string does not count: the file is the source', () => {
+    const t = show({ contextWindows: ' , ,\n', customEndpoints: '  \n ' }, loaded({ customEndpoints: ['b=http://b.example/v1'], contextWindows: ['m=1000'] }))
+    expect(t).toContain('customEndpoints: b=http://b.example/v1 [file]')
+    expect(t).toContain('contextWindows: m=1000 [file]')
+  })
+
   test('classifier: settings false with file true stays off, source settings', () => {
     const t = show({ autoModeClassifier: false }, loaded({ autoModeClassifier: true }))
     expect(t).toContain('autoModeClassifier: off [settings]')
@@ -347,6 +360,15 @@ describe('config set / unset', () => {
     expect(await c.run('set openrouterProviders amazon')).toContain(STALE)
     const d = rig({ text: '{}' })
     expect(await d.run('set openrouterProviders amazon')).not.toContain(STALE)
+  })
+
+  test('settings note for customEndpoints and contextWindows from a string setting', async () => {
+    const r = rig({}, { customEndpoints: 'a=http://a.example/v1', contextWindows: 'probe-model=100000' })
+    expect(await r.run('set customEndpoints b=http://b.example/v1')).toContain('settings hold a non-empty customEndpoints; it wins over the file')
+    expect(await r.run('set contextWindows m=1000')).toContain('settings hold a non-empty contextWindows; it wins over the file')
+    const n = rig({}, { customEndpoints: ' ', contextWindows: ', ,' })
+    expect(await n.run('set customEndpoints b=http://b.example/v1')).not.toContain('it wins over the file')
+    expect(await n.run('set contextWindows m=1000')).not.toContain('it wins over the file')
   })
 
   test('settings note: a non-empty settings list wins over the file', async () => {

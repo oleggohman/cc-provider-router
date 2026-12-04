@@ -342,6 +342,24 @@ describe('openrouter models narrowing and host warning', () => {
     expect(t).not.toContain('hosts look like')
   })
 
+  test('an empty host list, or one with no slug, prints no warning', async () => {
+    for (const text of [JSON.stringify({ data: [] }), JSON.stringify({ data: [{ name: 'x' }, { slug: 7 }, null] })]) {
+      const p = serve({ status: 200, text })
+      const { t } = await run({ openrouterFilter: { kind: 'only', slugs: ['amazon-bedrock', 'nonesuch'] }, openrouterModels: { kind: 'only', entries: ['amazon'] } }, p)
+      expect(p.calls.filter(c => c.url === HOSTS_URL).length).toBe(1)
+      expect(t).not.toContain('warning')
+      expect(t).toContain('openrouter: 2 of 5 models (models: amazon)')
+    }
+  })
+
+  test('a listed [1m] id is kept by its exact entry, with or without the suffix', async () => {
+    for (const entry of ['anthropic/claude-haiku-5.5', 'anthropic/claude-haiku-5.5[1m]']) {
+      const { t } = await run({ openrouterModels: { kind: 'only', entries: [entry] } })
+      expect(t).toContain(`openrouter: 1 of 5 models (models: ${entry})`)
+      expect(t).toContain('openrouter:anthropic/claude-haiku-5.5[1m]')
+    }
+  })
+
   test('hint slugs that do not match the slug pattern are dropped', async () => {
     const p = serve({ status: 200, text: hosts(['amazon-ok', 'amazon BAD slug', 'amazon-\u0001x']) })
     const { t } = await run({ openrouterFilter: { kind: 'only', slugs: ['amazon'] }, openrouterModels: { kind: 'only', entries: ['amazon'] } }, p)

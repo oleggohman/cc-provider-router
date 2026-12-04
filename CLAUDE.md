@@ -77,10 +77,13 @@ are in `README.md`; the engine behaviour the design depends on is in
   another stat failure, which is `error`) means no filter. **`openrouterModels`
   (makers or exact ids, `openrouterModelsOf`, `modelAllowed`) fails closed the
   same way**, with `withFileUnchecked` applied per filter; a model outside it
-  or an undetermined filter is refused in `answer.ts` before anything is sent,
+  or an undetermined filter is refused in `answer.ts` before anything is sent
+  (so is an id still wrapped in `anthropic/` after `openrouterListId` removed
+  one wrapper; an exact entry and the id compare without a trailing `[1m]`),
   and `/providers models` fetches nothing. Settings strings are split by
   `splitList` (filters: commas and whitespace; `contextWindows`: commas and
-  newlines; `customEndpoints`: newlines and a comma before `name=`); a settings
+  newlines; `customEndpoints`: newlines and a comma before `name=`, never after a `?`
+  or `#` in the same entry); a settings
   string for those two lists counts and wins over the file. Any change there needs a
   test asserting zero network calls. Never call
   `$.session.authorize()` or set `init.auth`: routed calls bill the

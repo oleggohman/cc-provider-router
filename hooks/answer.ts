@@ -137,6 +137,9 @@ export function providerSend(route: Route, cfg: Config, effort: string | number 
     // A v0.5.0 listed id (`anthropic/amazon/ergo-1.0[1m]`) is normalized once, here: the allow
     // check, the fields and the body's model use the id OpenRouter knows.
     const model = openrouterListId(route.model)
+    // One wrapper is removed, never more: an id still wrapped (`anthropic/anthropic/amazon/x`) would
+    // pass an `anthropic` entry and be answered as another maker's model, so it sends nothing.
+    if (/^anthropic\/[^/]*\//i.test(model)) return { ok: false, message: `openrouter model ${route.model} is wrapped in anthropic/ more than once; request refused` }
     if (!modelAllowed(models, model)) return { ok: false, message: `openrouter model ${model} is not in openrouterModels; request refused` }
     const extra = openrouterFields(model, filter.kind === 'only' ? filter.slugs : [], effort)
     return { ok: true, baseUrl: row.baseUrl, send: request => anthropicComplete(fetch, model === request.model ? request : { ...request, model }, row, apiKey, secrets, undefined, extra) }

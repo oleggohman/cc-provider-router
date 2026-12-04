@@ -235,6 +235,13 @@ Fix: split multi-value strings everywhere; list real ids; add a separate
 - [x] CLAUDE.md config paragraph: `openrouterModels` fails closed like the host filter
 - [x] move this plan to `docs/plans/completed/` (done by orchestrator)
 
+### Task 9: Review fixes
+- [x] an id still wrapped in `anthropic/` after `openrouterListId` is refused before the allow check (zero network calls); one wrapper only is ever removed
+- [x] `settingsList` (config-edit) counts a settings string of `customEndpoints` / `contextWindows` like config.ts `listSource`
+- [x] `modelAllowed`: an exact entry and the id compare without a trailing `[1m]`; the entry pattern is `^[a-z0-9._-]{1,64}(/[a-z0-9._:-]{1,128}(\[1m\])?)?$`
+- [x] `hostWarnings`: a host list with no slug prints no warning
+- [x] `splitList` `endpoints`: no split at a comma after a `?` or `#` in the same entry
+
 ## Post-Completion
 - Release v0.6.0 (tag, GitHub release), marketplace bump, Notion page.
 - User: `/plugin marketplace update`, `/plugin update`, restart; set

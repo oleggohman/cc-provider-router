@@ -449,6 +449,29 @@ describe('providerSend: openrouter', () => {
     expect(p.calls.length).toBe(0)
   })
 
+  test('a double anthropic/ wrapper is refused under any models filter, zero network calls', () => {
+    const p = provider([{ status: 200, text: textReply('X') }])
+    for (const model of ['anthropic/anthropic/amazon/ergo-1.0', 'Anthropic/anthropic/amazon/ergo-1.0[1m]', 'anthropic/ANTHROPIC/amazon/ergo-1.0']) {
+      for (const over of [{ openrouterModels: { kind: 'only', entries: ['anthropic'] } }, {}] as const) {
+        const t = providerSend({ provider: 'openrouter', model }, cfg({ openrouter: ORK }, over), 'high', p.fetch)
+        expect(t.ok).toBe(false)
+        if (!t.ok) expect(t.message).toContain('wrapped in anthropic/ more than once; request refused')
+      }
+    }
+    expect(p.calls.length).toBe(0)
+  })
+
+  test('an exact [1m] id passes openrouterModels with or without the suffix in the entry', async () => {
+    const p = provider([{ status: 200, text: textReply('X') }, { status: 200, text: textReply('Y') }])
+    const model = 'anthropic/claude-haiku-5.5[1m]'
+    for (const entry of ['anthropic/claude-haiku-5.5', 'anthropic/claude-haiku-5.5[1m]']) {
+      const t = providerSend({ provider: 'openrouter', model }, cfg({ openrouter: ORK }, { openrouterModels: { kind: 'only', entries: [entry] } }), undefined, p.fetch)
+      expect(t.ok).toBe(true)
+      if (t.ok) await t.send({ ...REQ, model })
+    }
+    expect(p.calls.map(c => JSON.parse(c.init.body).model)).toEqual([model, model])
+  })
+
   test('anthropic/claude-haiku-5.5[1m] is sent unchanged, thinking disabled', async () => {
     const p = provider([{ status: 200, text: textReply('X') }])
     const route = { provider: 'openrouter', model: 'anthropic/claude-haiku-5.5[1m]' } as const

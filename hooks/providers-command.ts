@@ -170,6 +170,8 @@ async function hostWarnings(fetch: ListFetch, slugs: string[], secrets: string[]
   }, LIST_TIMEOUT_MS)
   if (out.kind !== 'done' || !out.value) return []
   const known = new Set(out.value)
+  // A list with no slug at all says nothing about any host.
+  if (known.size === 0) return []
   const lines: string[] = []
   for (const base of new Set(slugs.map(s => s.split('/')[0]!))) {
     if (!base || known.has(base)) continue

@@ -13,6 +13,7 @@ import {
   refreshWithin,
   reloadFileIfChanged,
   secretsOf,
+  splitList,
   withFileUnchecked,
   type ConfigFile,
   type OpenRouterModelFilter,
@@ -852,6 +853,20 @@ describe('multi-value settings', () => {
     expect(f.cfg.warnings).toEqual([])
   })
 
+  test('splitList endpoints: no split at a comma after a ? or # in the current piece', () => {
+    expect(splitList('a=https://h/v1?x=1,y=2', 'endpoints')).toEqual(['a=https://h/v1?x=1,y=2'])
+    expect(splitList('a=https://h/v1#f,y=2', 'endpoints')).toEqual(['a=https://h/v1#f,y=2'])
+    expect(splitList('a=https://x/v1, b=https://y/v1', 'endpoints')).toEqual(['a=https://x/v1', 'b=https://y/v1'])
+    expect(splitList('a=https://x/v1,b=https://y/v1?x=1,y=2\nc=https://z/v1,d=https://w/v1', 'endpoints')).toEqual(['a=https://x/v1', 'b=https://y/v1?x=1,y=2', 'c=https://z/v1', 'd=https://w/v1'])
+  })
+
+  test('a customEndpoints settings string with a query keeps the URL whole', async () => {
+    const { cfg } = await fileConfig(undefined, { ...EMPTY, customEndpoints: 'a=https://h/v1?x=1,y=2' })
+    expect(cfg.custom.get('a')?.url).toBe('https://h/v1?x=1,y=2')
+    expect(cfg.custom.has('y')).toBe(false)
+    expect(cfg.warnings).toEqual([])
+  })
+
   test('settings string + file list: the settings value wins with a warning naming both sources', async () => {
     const { cfg } = await fileConfig(json({ contextWindows: ['old=5'], customEndpoints: ['f=https://f/v1'] }), { ...EMPTY, contextWindows: 'new=7', customEndpoints: 'g=https://g/v1' })
     expect(cfg.contextWindows.get('new')).toBe(7)
@@ -962,6 +977,29 @@ describe('openrouterModels filter', () => {
     expect(modelAllowed(f, 'meta-llama/llama-3.1:free')).toBe(false)
     expect(modelAllowed(f, 'meta-llama/llama-3.2')).toBe(false)
     expect(modelAllowed(f, 'openrouter/auto')).toBe(false)
+  })
+
+  test('modelAllowed: an exact entry matches the id with or without [1m], and may carry [1m] itself', () => {
+    const plain: OpenRouterModelFilter = { kind: 'only', entries: ['anthropic/claude-haiku-5.5'] }
+    expect(modelAllowed(plain, 'anthropic/claude-haiku-5.5')).toBe(true)
+    expect(modelAllowed(plain, 'Anthropic/Claude-Haiku-5.5[1m]')).toBe(true)
+    expect(modelAllowed(plain, 'anthropic/claude-haiku-5.5:free[1m]')).toBe(false)
+    expect(modelAllowed(plain, 'anthropic/claude-haiku-5.5[1m][1m]')).toBe(false)
+    expect(modelAllowed(plain, 'anthropic/claude-haiku-5.5[2m]')).toBe(false)
+    const suffixed: OpenRouterModelFilter = { kind: 'only', entries: ['anthropic/claude-haiku-5.5[1m]'] }
+    expect(modelAllowed(suffixed, 'anthropic/claude-haiku-5.5[1m]')).toBe(true)
+    expect(modelAllowed(suffixed, 'anthropic/claude-haiku-5.5')).toBe(true)
+    expect(modelAllowed(suffixed, 'anthropic/claude-opus-5[1m]')).toBe(false)
+  })
+
+  test('an entry with [1m] is a valid exact id; [1m] on an author or elsewhere is not', () => {
+    const env = { keys: {}, customKeys: new Map(), rawKeys: [], warnings: [] }
+    const c = buildConfig(env, { ...EMPTY, openrouterModels: 'Anthropic/Claude-Haiku-5.5[1M], amazon' })
+    expect(c.openrouterModels).toEqual(only('anthropic/claude-haiku-5.5[1m]', 'amazon'))
+    expect(c.warnings).toEqual([])
+    undetermined(buildConfig(env, { ...EMPTY, openrouterModels: 'amazon[1m]' }))
+    undetermined(buildConfig(env, { ...EMPTY, openrouterModels: 'a/b[1m]c' }))
+    undetermined(buildConfig(env, { ...EMPTY, openrouterModels: 'a/b[2m]' }))
   })
 
   test('withFileUnchecked: each filter undetermined unless its own option decides it', () => {

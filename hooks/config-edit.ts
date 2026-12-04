@@ -61,10 +61,13 @@ export type ConfigField = (typeof CONFIG_FIELDS)[number]
 
 type Source = 'settings' | 'file' | 'default'
 
-// A list option counts as set when non-empty (config.ts: it then wins).
+// A list option counts as set when non-empty (config.ts `listSource`: it then
+// wins): a list with a string entry, or a settings string that splits into at
+// least one entry.
 function settingsList(options: Options, field: 'customEndpoints' | 'contextWindows'): boolean {
   const v: unknown = options[field]
-  return Array.isArray(v) && v.length > 0
+  if (typeof v === 'string') return splitList(v, field === 'contextWindows' ? 'windows' : 'endpoints').length > 0
+  return Array.isArray(v) && v.some(x => typeof x === 'string')
 }
 
 // The file's field is present (the file loaded; a missing file has none).

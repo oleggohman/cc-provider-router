@@ -219,7 +219,9 @@ Two filters, set in the settings screen or in the [config file](#config-file):
   `/` allows exactly that id: `amazon/ergo-1.0` does not match
   `amazon/ergo-1.0:free` or other `:free`-style variants; list those
   by their own id. `openrouter/auto` is allowed only with the maker
-  `openrouter`.
+  `openrouter`. A trailing `[1m]` is the exception: the entry
+  `anthropic/claude-haiku-5.5` also allows `anthropic/claude-haiku-5.5[1m]`,
+  and the entry may be written with `[1m]` (it then allows both forms too).
 - Several values, in `/plugin config` and in the file: `a, b` or `a b` (commas
   or spaces) are split into entries. In the file a list item may hold them
   too.
@@ -251,7 +253,9 @@ Two filters, set in the settings screen or in the [config file](#config-file):
   example `openrouter:amazon/ergo-1.0`. The old v0.5.0 ids
   (`openrouter:anthropic/amazon/ergo-1.0[1m]`) still work: the router turns
   them into the real id before the allow check and the send. Anthropic's own
-  ids (`anthropic/claude-*`) are unchanged.
+  ids (`anthropic/claude-*`) are unchanged. An id wrapped more than once
+  (`openrouter:anthropic/anthropic/amazon/ergo-1.0`) is refused and nothing is
+  sent.
 - **1M models.** A non-Anthropic 1M-window model needs a `contextWindows`
   entry (`openrouter:<id>=1000000`), or the router counts its family's
   window; see [Context windows](#context-windows).
@@ -551,7 +555,8 @@ use openrouterModels to list fewer models`. A host slug whose base is not an
 OpenRouter host (`amazon`) gets
 `openrouter: warning: not an OpenRouter host: amazon (hosts look like
 amazon-bedrock, amazon-nova)`; the host list is fetched from OpenRouter
-without your key, and no warning is shown if that fails. With an undetermined
+without your key, and no warning is shown if that fails or the list comes back
+empty. With an undetermined
 filter nothing is fetched: `openrouter: not listed (filter undetermined:
 <reason>)` or `openrouter: not listed (models filter undetermined: <reason>)`
 (see [OpenRouter](#openrouter)).

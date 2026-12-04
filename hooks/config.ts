@@ -136,15 +136,30 @@ function list(v: unknown): string[] {
 // plain string) is split into entries: `slug` on commas and whitespace,
 // `windows` on every comma and newline (a model id never holds either),
 // `endpoints` on newlines and on a comma followed by `name=` (a comma inside
-// a URL path stays). Blank pieces are dropped.
+// a URL path stays, and so does one after a `?` or `#` in the same entry: a
+// query's `,y=2` is not a new entry). Blank pieces are dropped.
 export type SplitKind = 'slug' | 'windows' | 'endpoints'
 
 export function splitList(text: string, kind: SplitKind): string[] {
   const pieces =
     kind === 'slug' ? text.split(/[\s,]+/)
     : kind === 'windows' ? text.split(/[,\n]/)
-    : text.split(/\r?\n/).flatMap(line => line.split(/,\s*(?=[A-Za-z0-9_-]+=)/))
+    : text.split(/\r?\n/).flatMap(splitEndpoints)
   return pieces.map(x => x.trim()).filter(Boolean)
+}
+
+// One line of a customEndpoints settings string, cut at each comma followed by
+// `name=` unless the piece so far already holds a `?` or `#`.
+function splitEndpoints(line: string): string[] {
+  const out: string[] = []
+  let start = 0
+  for (const m of line.matchAll(/,\s*(?=[A-Za-z0-9_-]+=)/g)) {
+    if (/[?#]/.test(line.slice(start, m.index))) continue
+    out.push(line.slice(start, m.index))
+    start = m.index + m[0].length
+  }
+  out.push(line.slice(start))
+  return out
 }
 
 // A trimmed `name=value` entry split at its first (or last) `=`; both parts
@@ -444,8 +459,9 @@ function listSource(options: Options, field: 'customEndpoints' | 'contextWindows
 export const SLUG_RE = /^[a-z0-9._/-]{1,64}$/
 
 // A model filter entry: an author (`amazon`) or an author/model id
-// (`amazon/ergo-1.0`, `x/y:free`).
-const MODEL_ENTRY_RE = /^[a-z0-9._-]{1,64}(\/[a-z0-9._:-]{1,128})?$/
+// (`amazon/ergo-1.0`, `x/y:free`), the id optionally with the listed `[1m]`
+// suffix (`anthropic/claude-haiku-5.5[1m]`).
+const MODEL_ENTRY_RE = /^[a-z0-9._-]{1,64}(\/[a-z0-9._:-]{1,128}(\[1m\])?)?$/
 
 // What one filter field accepts; `what` completes the warning text.
 type EntryKind = { re: RegExp; what: string; example: string; alias?: (slug: string) => string }
@@ -551,11 +567,14 @@ export function openrouterModelsOf(options: Options, file: ConfigFile | undefine
 }
 
 // Whether a model id passes the allow-list: an author entry matches the
-// author's models, an entry with a `/` the exact id; both lowercased.
+// author's models, an entry with a `/` the exact id; both lowercased. One
+// trailing `[1m]` (the 1M variant of the same model) is ignored on the id and
+// on an exact entry, so either form of the entry allows either form of the id.
 export function modelAllowed(filter: OpenRouterModelFilter, model: string): boolean {
   if (filter.kind !== 'only') return filter.kind === 'none'
+  const bare = (s: string) => (s.endsWith('[1m]') ? s.slice(0, -'[1m]'.length) : s)
   const id = model.toLowerCase()
-  return filter.entries.some(e => (e.includes('/') ? id === e : id.startsWith(`${e}/`)))
+  return filter.entries.some(e => (e.includes('/') ? bare(id) === bare(e) : id.startsWith(`${e}/`)))
 }
 
 // `cfg` for a step whose file check did not finish in time (refreshWithin
