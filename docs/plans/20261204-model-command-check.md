@@ -141,11 +141,11 @@ Nothing is ever sent to any host; every other rule 2 refusal stays.
 - [x] live pty (`--setting-sources project,local`, save/restore `model`): `/model openrouter:amazon/ergo-1.0` switches; one prompt answers through it; `/model openrouter:<another allowed id>` while on the routed id switches (routed-to-routed); `/model openrouter:z-ai/glm-5.4` is refused with the reason (real OpenRouter: ergo-1.0 and nova-micro-v1 (routed-to-routed) switched and answered PONG/PONG2; z-ai/glm-5.4 refused naming openrouterModels, `model not changed`; shadowLeaks 0, observer saw no shadow or prefixed request; `model` setting restored to opus)
 
 ### Task 5: Docs
-- [ ] README "Where a prefixed id works": plain `/model <routed id>` works from Claude Code 2.1.334 (the router answers the 1-token check locally, refuses with its reason when the id cannot be routed); `ANTHROPIC_CUSTOM_MODEL_OPTION` stays for older versions; a successful `/model <routed id>` saves it as the default `model` in `~/.claude/settings.json`, so new sessions start routed (go back with `/model sonnet` or by editing the setting); Troubleshooting row
-- [ ] docs/design-notes.md: the recorded request and why answering locally keeps the fail-closed rule (nothing sent)
-- [ ] CLAUDE.md shadow paragraph: the model-check exception (local answer only, strict predicate, `!p`, never from `.catch`, the residual)
-- [ ] `scripts/probes/model-check-probe/` (the throwaway probe mod made reusable: records the `/model` check's shape, answers it locally) plus a `scripts/probes/README.md` row, so the shape can be re-checked after a Claude Code release
-- [ ] move this plan to `docs/plans/completed/` (orchestrator)
+- [x] README "Where a prefixed id works": plain `/model <routed id>` works from Claude Code 2.1.334 (the router answers the 1-token check locally, refuses with its reason when the id cannot be routed); `ANTHROPIC_CUSTOM_MODEL_OPTION` stays for older versions; a successful `/model <routed id>` saves it as the default `model` in `~/.claude/settings.json`, so new sessions start routed (go back with `/model sonnet` or by editing the setting); Troubleshooting row
+- [x] docs/design-notes.md: the recorded request and why answering locally keeps the fail-closed rule (nothing sent)
+- [x] CLAUDE.md shadow paragraph: the model-check exception (local answer only, strict predicate, `!p`, never from `.catch`, the residual)
+- [x] `scripts/probes/model-check-probe/` (the throwaway probe mod made reusable: records the `/model` check's shape, answers it locally) plus a `scripts/probes/README.md` row, so the shape can be re-checked after a Claude Code release
+- [x] move this plan to `docs/plans/completed/` (orchestrator moves it)
 
 ## Post-Completion
 - Release v0.6.1: tag, GitHub release, marketplace bump, Notion page.

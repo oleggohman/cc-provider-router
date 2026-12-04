@@ -426,18 +426,32 @@ prefixed and ready to copy.
 `--model`, the `model` setting in a settings file and an agent's `model:`
 field take any prefixed id.
 
-`/model <prefixed id>` is rejected (`Model 'zai:glm-5.3' not found`), because
-`/model` checks typed ids against Anthropic's list. To switch a running
-session, name one routed model in `ANTHROPIC_CUSTOM_MODEL_OPTION` when you
-start Claude Code; `/model` then accepts it:
-
-```bash
-ANTHROPIC_CUSTOM_MODEL_OPTION=zai:glm-5.3 claude
-```
+`/model <routed id>` works from Claude Code 2.1.334:
 
 ```
 /model zai:glm-5.3      # routed
 /model sonnet           # back to the subscription
+```
+
+Before it switches, `/model` checks an id it does not know by sending its own
+1-token test request under that id. The router answers that request itself,
+locally: nothing is sent to any host and nothing is billed. It accepts the id
+when it could route it, and refuses with its own reason when it cannot: no
+key, a model outside `openrouterModels`, an undetermined filter, an unknown
+custom endpoint or a malformed id (see [Troubleshooting](#troubleshooting)).
+
+A successful interactive `/model <routed id>` saves the id as the default
+`model` in `~/.claude/settings.json`, so new sessions start routed. Go back
+with `/model sonnet` or edit that setting. In print mode (`-p`) the switch
+holds for that session only.
+
+Older Claude Code versions reject the id (`Model 'zai:glm-5.3' not found`),
+because `/model` checks typed ids against Anthropic's list. There, name one
+routed model in `ANTHROPIC_CUSTOM_MODEL_OPTION` when you start Claude Code;
+`/model` then accepts it:
+
+```bash
+ANTHROPIC_CUSTOM_MODEL_OPTION=zai:glm-5.3 claude
 ```
 
 ### Routed models in the `/model` picker
@@ -537,6 +551,11 @@ id anywhere); anything else is refused, and auto mode fails closed.
   sent while a routed step is in flight is refused, and that call fails
   closed.
 
+The same applies to `/model`'s test request (see
+[Where a prefixed id works](#where-a-prefixed-id-works)): a hook above the
+router could write a request of that shape. It gets only a local 200 or 400;
+nothing is sent or billed.
+
 ## The `/providers` command
 
 ```
@@ -577,8 +596,10 @@ filter nothing is fetched: `openrouter: not listed (filter undetermined:
   requests are refused`;
 - the `autoModeClassifier` setting and how many classifier requests were
   passed and refused;
-- the safety counters `shadow: shadowLeaks N, shadowRefused M`.
-  `shadowLeaks` must be 0; if it is not, please open an issue;
+- the safety counters `shadow: shadowLeaks N, shadowRefused M, model checks K`.
+  `shadowLeaks` must be 0; if it is not, please open an issue. `model checks`
+  counts the `/model` test requests the router answered with a 200; a refused
+  one counts in `shadowRefused`;
 - a `routing is off` line when the router has switched itself off (see
   [Limits](#limits)).
 
@@ -761,7 +782,8 @@ If a write is cut short, the file may be incomplete. A bad file fails closed:
 | `[provider-router] openai error: no API key for openai ...` | set the env variable the message names where `claude` starts, or the settings field |
 | `/providers` says `key: no` though you exported the key | the variable must be set in the shell that starts `claude`; check the name (`ROUTER_ANTHROPIC_API_KEY`, not `ANTHROPIC_API_KEY`) |
 | a settings field (e.g. xAI) is missing in `/plugin configure` | old plugin version: `/plugin update`, then reload plugins or restart |
-| `Model '...' not found` after `/model` | see [Where a prefixed id works](#where-a-prefixed-id-works) |
+| `Model '...' not found` after `/model` | Claude Code older than 2.1.334: see [Where a prefixed id works](#where-a-prefixed-id-works) |
+| `API error: 400 provider-router: ... · model not changed` after `/model <routed id>` | the router cannot route that id, and the reason says why: set the key, add the model to `openrouterModels`, fix the filter or the config file, add the `customEndpoints` entry, or correct the id (see the rows below) |
 | `error 401` / `error 403` | wrong key, or the key has no access to that model |
 | `error 404` | wrong model id or base URL; compare with `/providers models` |
 | `error 429`, or `credit balance is too low` | rate limit, or no credit on the provider account |
@@ -922,6 +944,15 @@ provider (it costs only the small classifier requests on your subscription):
 
 ```bash
 npm run automode             # or scripts/automode-check.sh
+```
+
+The `/model` switch check drives four interactive sessions against the same
+mock (switch in, routed to routed, out and back, refused). It saves and
+restores `model` in `~/.claude/settings.json` and uses a few small `haiku`
+steps on your subscription:
+
+```bash
+npm run switchcheck          # or scripts/model-switch-check.sh
 ```
 
 [`scripts/probes/README.md`](scripts/probes/README.md) lists probes that

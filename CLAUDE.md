@@ -43,7 +43,12 @@ are in `README.md`; the engine behaviour the design depends on is in
   manifest is `manifest.json` (no nested `plugin.json` is tracked, the
   marketplace rejects one), copied into place by `scripts/observer-plugin.sh`.
 - `scripts/smoke.sh`: live smoke tests. `scripts/automode-check.sh`: local
-  auto-mode check (mock provider). `scripts/probes/`: engine-fact probes.
+  auto-mode check (mock provider). `scripts/model-switch-check.sh`: local
+  `/model` switch check (mock provider; saves and restores `model` in
+  `~/.claude/settings.json`). `scripts/probes/`: engine-fact probes, among
+  them `scripts/probes/model-check-probe/` (records and answers the `/model`
+  check; manifest `manifest.json`, copied into place by
+  `scripts/model-check-probe.sh`, like the observer's).
   `examples/agents/`: routed subagents.
 
 ## Conventions
@@ -117,7 +122,27 @@ are in `README.md`; the engine behaviour the design depends on is in
   rule in `shadow.ts`) removes the exception; set in the config file it acts
   without a reload, from the next classifier request (rule 3 awaits
   `classifierAllowed`; only its literal `true` grants). Any change there
-  needs a test asserting zero network calls. The `http.fetch` hook carries a
+  needs a test asserting zero network calls. **The other exception is
+  `/model <id>`'s 1-token test request** (Claude Code 2.1.334), answered
+  locally and never passed to `next`: strict predicate `isModelCheckRequest`
+  in `shadow.ts` (engine origin, POST, exactly `MESSAGES_URL`, one
+  `anthropic-beta` header without the classifier token, no agent header, body
+  keys `model, max_tokens, messages, system` plus only `data_flow, metadata`,
+  `max_tokens` 1, a non-shadow router-prefixed or malformed model, `system`
+  text blocks, one user message of one text block of at most 64 characters,
+  `data_flow` within `flowMatches`), only inside rule 2 and only with no
+  pending job for the loop (`!p`). `ShadowOptions.modelCheck` is
+  `modelCheckOf` in `register.ts`: a malformed id gets the `ID_FORMS` text,
+  else `providerSend` (given a fetch stub that rejects; `send` is never
+  called, so nothing is sent), then `outboundRefusal`; every message goes
+  through `sanitize` with the config's secrets. `ok` is a local 200 (counter
+  `modelChecks`), not ok a local 400 `provider-router: <reason>` with
+  `x-should-retry: false` (counts in `shadowRefused`); a missing, throwing or
+  rejecting `modelCheck` is the plain refusal. Never answered from the
+  `.catch`, which refuses the shape. Its residual, stated in the README: a
+  hook above the router could write a request of this shape; it gets only a
+  local 200 or 400, nothing is sent or billed. Any change there needs a test
+  asserting zero network calls. The `http.fetch` hook carries a
   `.catch` (`shadowFetchFailed`, which never evaluates the predicate, never
   grants the exception and never re-reads the file: its opt-out refusal
   applies unless the cached merged value is `true`) and the `turn.step` hook a try/catch plus `.catch`: a
@@ -221,6 +246,7 @@ node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/curl-integration.mts
 npm_config_cache="$TMPDIR/npm-cache" npx -y -p typescript@5.6.3 tsc -p .   # type check (exit 0)
 claude plugin validate .                                                   # manifest + hooks
 scripts/automode-check.sh                                                  # auto mode vs the mock provider (classifier requests on the subscription)
+scripts/model-switch-check.sh                                              # /model switches vs the mock provider (npm run switchcheck)
 scripts/smoke.sh                                                           # live, costs money, needs keys
 ```
 

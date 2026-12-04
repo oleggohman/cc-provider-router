@@ -1,0 +1,7 @@
+{
+  "name": "model-check-probe",
+  "version": "0.0.1",
+  "description": "Test-only mod: records the request /model sends to check a model id and answers it locally. See scripts/probes/README.md.",
+  "license": "MIT",
+  "author": { "name": "cc-provider-router contributors" }
+}

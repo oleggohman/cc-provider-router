@@ -6,3 +6,6 @@ node_modules/
 tests/observer-plugin/tsconfig.json
 # written from tests/observer-plugin/manifest.json by scripts/observer-plugin.sh
 tests/observer-plugin/.claude-plugin/
+# written from scripts/probes/model-check-probe/manifest.json by scripts/model-check-probe.sh
+scripts/probes/model-check-probe/.claude-plugin/
+scripts/probes/model-check-probe/tsconfig.json

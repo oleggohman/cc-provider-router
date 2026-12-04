@@ -79,7 +79,7 @@ models.
 
 `hooks/shadow.ts` decides every engine request by one rule order (its
 header); it refuses, never passes, with the classifier of rule 3 as the only
-exception:
+exception (rule 2 has one local answer, the `/model` check, never a pass):
 
 1. it names the shadow model (body or URL): the one strict match of a
    pending job is answered locally, every other one is refused. Strict
@@ -94,7 +94,8 @@ exception:
    refused, pending job or not. The engine sends requests of its own under
    the session's prefixed id that bypass `turn.step` (a prompt suggestion,
    its own compaction, the classifier's retry); none may reach the
-   first-party host;
+   first-party host. The one exception is `/model`'s test request, answered
+   locally and never passed (see "`/model` test request" below);
 3. it matches the auto-mode classifier predicate ("Classifier predicate"
    below): passed when the `autoModeClassifier` option is on; with it off,
    refused once a step was routed since the module loaded, or while no step
@@ -570,7 +571,78 @@ Consequence: picker rows stay in the user's settings; the README gives a
 through `$.fs.write` was not considered: it edits the user's own file
 behind their back. Re-run the probe after a release that adds a picker API.
 
-## `/model` test request in print mode (Claude Code 2.1.334, 2026-12-04)
+## `/model` test request (Claude Code 2.1.334, 2026-12-04)
+
+Before `/model <id>` switches to an id it does not know, it sends a 1-token
+request under that id. For `/model openrouter:amazon/ergo-1.0` that request
+bypasses `turn.step`, names a router-prefixed id, and so fell under rule 2:
+`API error: 400 provider-router: shadow request refused locally · model not
+changed`. Rule 2 stays, because nothing under a prefixed id may reach the
+first-party host. The fix answers this one request locally.
+
+Recorded shape (a throwaway probe mod above the router, now
+`scripts/probes/model-check-probe/`; names and shape only):
+
+- engine origin (`next.origin.plugin === 'engine'`), `POST
+  https://api.anthropic.com/v1/messages?beta=true`;
+- headers: `anthropic-beta` (one header; its tokens include
+  `claude-code-side-query-2026-09-29`, no `auto-mode-classifier-*`), no
+  `x-claude-code-agent-id`; the other names are the usual Messages ones;
+- body keys exactly `data_flow, max_tokens, messages, metadata, model,
+  system`; `max_tokens: 1`; no `tools`, `stream`, `thinking`;
+- `messages`: one user message with one text block, `Hi` (with
+  `cache_control`); `system`: two text blocks.
+
+Why answering locally keeps the fail-closed rule: the rule's purpose is that
+no request under a prefixed id leaves the machine. The router answers from its
+own state (a 200 or a 400 built in `shadow.ts`); `next` is never called and
+no provider is contacted, so nothing leaves and nothing is billed.
+
+Predicate (`isModelCheckRequest`, strict; a near miss is the plain refusal):
+engine origin; POST; URL exactly the Messages URL; exactly one
+`anthropic-beta` header without the classifier token; no agent header; body a
+plain object with required keys `model, max_tokens, messages, system` and
+optional only `data_flow, metadata`; `max_tokens === 1`; `model` a string,
+not the shadow model, not unprefixed; `system` a non-empty list of text
+blocks; `messages` exactly one user message whose content is a string or one
+text block, at most 64 characters; `metadata` a plain object; `data_flow`
+absent or inside the same bounded check as the classifier's. An unprefixed
+model never reaches the predicate (ordinary traffic).
+
+Placement: inside rule 2, only when the loop has no pending job (`!p`; with
+no agent header `p` is the main loop's job, so a check sent during a pending
+main step is refused as before). The answer comes from `ShadowOptions.
+modelCheck` (`modelCheckOf` in `register.ts`): a malformed id gets the
+`ID_FORMS` text; otherwise `providerSend` decides (key, custom endpoint, host
+filter, `openrouterModels`), with a fetch stub that rejects and a `send` that
+is never called; then `outboundRefusal` (shadow model in the id or the
+endpoint URL). Messages go through `sanitize`. `ok` is a 200 JSON message
+(`id: msg_pr_model_check`, the requested model, text `ok`, `end_turn`, zero
+usage; `counters.modelChecks`); not ok is a 400 with `x-should-retry: false`
+and `provider-router: <reason>` (`shadowRefused`). A missing, throwing or
+rejecting `modelCheck` is the plain refusal. The `http.fetch` hook's `.catch`
+never answers a model check and never evaluates the predicate; it refuses the
+recorded shape.
+
+Live results (this version; `scripts/model-switch-check.sh`, and by hand on
+OpenRouter):
+
+- not routed to routed: `Set model to <id>`, the next prompt is answered by
+  the provider; the id is saved as the default `model` in
+  `~/.claude/settings.json`;
+- routed to routed: the same request shape (no change to the predicate), so
+  `/model custom:mock:m2` while on `custom:mock:m` switches;
+- refused: the 400's message is printed with `model not changed`;
+- print mode: the same request, see below;
+- `shadowRefused` is not 0 after a normal routed session: the engine's
+  prompt suggestion under the routed id is refused by rule 2 on purpose, and a
+  refused `/model` check counts too. Expect `shadowLeaks 0`, never
+  `shadowRefused 0`.
+
+Residual: a hook above the router could write a request of this shape. It gets
+only a local 200 or 400.
+
+### Print mode
 
 Question: does `claude -p --input-format stream-json` send `/model`'s 1-token
 test request for an id it does not know? Answer: yes, the same request.
