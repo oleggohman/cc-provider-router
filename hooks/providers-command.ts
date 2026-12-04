@@ -104,24 +104,19 @@ export function openrouterAuthor(id: string): string | undefined {
   return rest.slice(0, i).toLowerCase()
 }
 
-// How a row's list is narrowed: `keep` selects ids, `header` words the count.
-type ListFilter = { keep: (id: string) => boolean; header: (n: number, total: number) => string }
-
-// The openrouter row's list filter from `openrouterProviders` (only the `only`
-// kind narrows; a slug's part after `/` is a quantization, not the author).
-function openrouterListFilter(f: Config['openrouterFilter']): ListFilter | undefined {
-  if (f.kind !== 'only') return undefined
-  const authors = new Set(f.slugs.map(s => s.split('/')[0]!.toLowerCase()))
-  return {
-    keep: id => {
-      const a = openrouterAuthor(id)
-      return a !== undefined && authors.has(a)
-    },
-    header: (n, total) => `openrouter: ${n} of ${total} models by author (only ${f.slugs.join(', ')})`,
-  }
+// The id as OpenRouter names it. The Anthropic-format list wraps a
+// non-Anthropic model (`anthropic/amazon/ergo-1.0[1m]`): when the `anthropic/`
+// prefix is followed by another `/`, both the prefix and a trailing `[1m]` are
+// dropped. Anthropic's own ids (`anthropic/claude-*[1m]`) stay as listed, since
+// `[1m]` may select the 1M variant there.
+export function openrouterListId(id: string): string {
+  if (!id.toLowerCase().startsWith('anthropic/')) return id
+  const rest = id.slice('anthropic/'.length)
+  if (!rest.includes('/')) return id
+  return rest.endsWith('[1m]') ? rest.slice(0, -'[1m]'.length) : rest
 }
 
-async function listOne(fetch: ListFetch, r: Row, secrets: string[], filter?: ListFilter): Promise<string> {
+async function listOne(fetch: ListFetch, r: Row, secrets: string[], mapId?: (id: string) => string): Promise<string> {
   if (r.keyed && !r.key) return `${r.label}: skipped (no key)`
   let headers: Record<string, string> = {}
   let url: string
@@ -142,16 +137,16 @@ async function listOne(fetch: ListFetch, r: Row, secrets: string[], filter?: Lis
   const ids = parseIds(res.text)
   if (!ids) return localError(r.label, `unreadable model list (status ${res.status})`, secrets).text
   if (ids.length === 0) return `${r.label}: no models listed`
-  const shown = filter ? ids.filter(filter.keep) : ids
-  const header = filter ? redact(filter.header(shown.length, ids.length), secrets) : `${r.label}: ${ids.length} model${ids.length === 1 ? '' : 's'}`
+  const shown = mapId ? [...new Set(ids.map(mapId))] : ids
+  const header = `${r.label}: ${shown.length} model${shown.length === 1 ? '' : 's'}`
   return [header, ...shown.map(id => `  ${r.label}:${redact(id, secrets)}`)].join('\n')
 }
 
 // One provider's list, or a line saying it did not answer in time (one
 // hanging endpoint must not stall the command).
-async function listWithin(fetch: ListFetch, r: Row, secrets: string[], sleep: Sleep, filter?: ListFilter): Promise<string> {
+async function listWithin(fetch: ListFetch, r: Row, secrets: string[], sleep: Sleep, mapId?: (id: string) => string): Promise<string> {
   // Nothing aborts this signal, so the outcome is never 'cancelled'.
-  const out = await raceCall(sleep, new AbortController().signal, () => listOne(fetch, r, secrets, filter), LIST_TIMEOUT_MS)
+  const out = await raceCall(sleep, new AbortController().signal, () => listOne(fetch, r, secrets, mapId), LIST_TIMEOUT_MS)
   if (out.kind === 'done') return out.value
   if (out.kind === 'failed') return localError(r.label, `unreachable: ${String(out.error)}`, secrets).text
   return `${r.label}: no answer within ${Math.round(LIST_TIMEOUT_MS / 1000)} s`
@@ -179,7 +174,7 @@ export async function listModels(fetch: ListFetch, cfg: Config, sleep: Sleep): P
       if (cfg.openrouterFilter.kind === 'undetermined') {
         return redact(`${r.label}: not listed (filter undetermined: ${cfg.openrouterFilter.reason})`, secrets)
       }
-      return listWithin(fetch, r, secrets, sleep, openrouterListFilter(cfg.openrouterFilter))
+      return listWithin(fetch, r, secrets, sleep, openrouterListId)
     }),
   )
   return parts.join('\n')

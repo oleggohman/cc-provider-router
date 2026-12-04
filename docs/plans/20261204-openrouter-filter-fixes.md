@@ -172,11 +172,11 @@ Fix: split multi-value strings everywhere; list real ids; add a separate
 - Modify: `hooks/providers-command.ts`
 - Modify: `hooks/providers-command.test.ts`
 
-- [ ] test: `openrouterListId` maps `anthropic/amazon/ergo-1.0[1m]` → `amazon/ergo-1.0`, `anthropic/claude-haiku-5.5[1m]` unchanged, plain ids unchanged; duplicates after normalization listed once
-- [ ] implement `openrouterListId` on top of the `openrouterAuthor` wrapper rule; apply in `listOne` for the openrouter row only; remove author-based host filtering
-- [ ] test: an undetermined host filter still lists nothing and fetches nothing
-- [ ] test: listing with a host filter set no longer narrows by author
-- [ ] run tests - must pass before next task
+- [x] test: `openrouterListId` maps `anthropic/amazon/ergo-1.0[1m]` → `amazon/ergo-1.0`, `anthropic/claude-haiku-5.5[1m]` unchanged, plain ids unchanged; duplicates after normalization listed once
+- [x] implement `openrouterListId` on top of the `openrouterAuthor` wrapper rule; apply in `listOne` for the openrouter row only; remove author-based host filtering
+- [x] test: an undetermined host filter still lists nothing and fetches nothing
+- [x] test: listing with a host filter set no longer narrows by author
+- [x] run tests - must pass before next task
 
 ### Task 3: `openrouterModels` setting (config + request guard)
 **Files:**

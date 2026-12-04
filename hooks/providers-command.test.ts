@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'claude-code/testing'
-import { LIST_TIMEOUT_MS, listModels, openrouterAuthor, providersCommand, statusText } from './providers-command.ts'
+import { LIST_TIMEOUT_MS, listModels, openrouterAuthor, openrouterListId, providersCommand, statusText } from './providers-command.ts'
 import { cfg, provider, sleeper } from '../tests/harness.ts'
 import { buildConfig, newConfigFile, parseConfigFile } from './config.ts'
 
@@ -196,12 +196,28 @@ describe('openrouter row', () => {
     })
   })
 
-  describe('filtered listing', () => {
+  describe('openrouterListId', () => {
+    test('a wrapped non-Anthropic id loses the prefix and [1m]', () => {
+      expect(openrouterListId('anthropic/amazon/ergo-1.0[1m]')).toBe('amazon/ergo-1.0')
+      expect(openrouterListId('anthropic/amazon/nova-pro-v1')).toBe('amazon/nova-pro-v1')
+    })
+    test('an Anthropic id is unchanged, [1m] included', () => {
+      expect(openrouterListId('anthropic/claude-haiku-5.5[1m]')).toBe('anthropic/claude-haiku-5.5[1m]')
+      expect(openrouterListId('anthropic/claude-haiku-5.5')).toBe('anthropic/claude-haiku-5.5')
+    })
+    test('a plain id is unchanged', () => {
+      expect(openrouterListId('z-ai/glm-4.6')).toBe('z-ai/glm-4.6')
+      expect(openrouterListId('gpt-5')).toBe('gpt-5')
+      expect(openrouterListId('amazon/ergo-1.0[1m]')).toBe('amazon/ergo-1.0[1m]')
+    })
+  })
+
+  describe('real ids in the listing', () => {
     const IDS = [
       'anthropic/amazon/nova-pro-v1',
-      'anthropic/amazon/nova-lite-v1',
+      'anthropic/amazon/ergo-1.0[1m]',
+      'amazon/ergo-1.0',
       'anthropic/z-ai/glm-5.4[1m]',
-      'anthropic/deepinfra/some-model',
       'anthropic/claude-haiku-5.5[1m]',
     ]
     const run = async (openrouterFilter: any) => {
@@ -210,44 +226,29 @@ describe('openrouter row', () => {
       return { p, t }
     }
 
-    test('only amazon keeps the amazon models and shows N of M', async () => {
-      const { t } = await run({ kind: 'only', slugs: ['amazon'] })
-      expect(t).toContain('openrouter: 2 of 5 models by author (only amazon)')
-      expect(t).toContain('openrouter:anthropic/amazon/nova-pro-v1')
-      expect(t).toContain('openrouter:anthropic/amazon/nova-lite-v1')
-      expect(t).not.toContain('glm-5.4')
-      expect(t).not.toContain('claude-haiku')
+    test('ids are normalized and duplicates listed once', async () => {
+      const { t } = await run({ kind: 'none' })
+      expect(t).toContain('openrouter: 4 models')
+      expect(t).toContain('openrouter:amazon/nova-pro-v1')
+      expect(t.split('openrouter:amazon/ergo-1.0').length - 1).toBe(1)
+      expect(t).toContain('openrouter:z-ai/glm-5.4\n')
+      expect(t).toContain('openrouter:anthropic/claude-haiku-5.5[1m]')
+      expect(t).not.toContain('anthropic/amazon')
+      expect(t).not.toContain('anthropic/z-ai')
       expect(t).not.toContain(OR)
     })
 
-    test('only z-ai matches anthropic/z-ai/glm-5.4[1m]', async () => {
-      const { t } = await run({ kind: 'only', slugs: ['z-ai'] })
-      expect(t).toContain('openrouter: 1 of 5 models by author (only z-ai)')
-      expect(t).toContain('openrouter:anthropic/z-ai/glm-5.4[1m]')
-    })
-
-    test('a slug with a quantization part matches its host author', async () => {
-      const { t } = await run({ kind: 'only', slugs: ['deepinfra/fp8'] })
-      expect(t).toContain('openrouter: 1 of 5 models by author (only deepinfra/fp8)')
-      expect(t).toContain('openrouter:anthropic/deepinfra/some-model')
-    })
-
-    test('zero matches: the 0 of M line', async () => {
-      const { t } = await run({ kind: 'only', slugs: ['nobody', 'nope'] })
-      expect(t).toContain('openrouter: 0 of 5 models by author (only nobody, nope)')
-      expect(t).not.toContain('openrouter:anthropic/')
-    })
-
-    test('none lists everything with the old header', async () => {
-      const { t } = await run({ kind: 'none' })
-      expect(t).toContain('openrouter: 5 models')
+    test('a host filter does not narrow the list by author', async () => {
+      const { t } = await run({ kind: 'only', slugs: ['amazon'] })
+      expect(t).toContain('openrouter: 4 models')
       expect(t).not.toContain('by author')
-      for (const id of IDS) expect(t).toContain(`openrouter:${id}`)
+      expect(t).toContain('openrouter:z-ai/glm-5.4')
+      expect(t).toContain('openrouter:anthropic/claude-haiku-5.5[1m]')
     })
 
     test('undetermined: no fetch for openrouter, the reason is printed', async () => {
       const { p, t } = await run({ kind: 'undetermined', reason: 'the config file is not read yet' })
-      expect(p.calls.some(c => c.url.includes('openrouter'))).toBe(false)
+      expect(p.calls.length).toBe(0)
       expect(t).toContain('openrouter: not listed (filter undetermined: the config file is not read yet)')
     })
 
