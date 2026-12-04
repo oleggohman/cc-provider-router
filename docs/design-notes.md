@@ -657,9 +657,19 @@ test request for an id it does not know? Answer: yes, the same request.
   turn). The switch printed `Set model to custom:mock:m for this session
   only`: print mode does not save it as the default (the interactive
   session saves it in `~/.claude/settings.json`).
-- So the smoke case `switch-plain` (the `switch` case without
-  `ANTHROPIC_CUSTOM_MODEL_OPTION`) does cover the check, and
-  `scripts/model-switch-check.sh` covers the interactive session.
+- The smoke case `switch-plain` (the `switch` case without
+  `ANTHROPIC_CUSTOM_MODEL_OPTION`) uses another sequence: it starts on the
+  routed id, switches to `haiku` and back. The engine checks the id on the
+  way back too, although the session started on it: a live run on OpenRouter
+  (2026-12-04) showed `model checks 1` after that sequence, and the
+  interactive `switch-out-and-back` case shows the same. The smoke case
+  asserts it (`switch-plain-model-check`: `model checks` > 0 in `/providers`),
+  so it does cover the check; `scripts/model-switch-check.sh` covers the
+  interactive session.
+- Since print mode does not save the model, the smoke's guard on the `model`
+  setting (`scripts/lib/model-guard.sh`) has nothing to put back today; it is
+  there for an engine release that starts saving it, and for the lock it
+  shares with `scripts/model-switch-check.sh`.
 
 ## Test-kit notes
 

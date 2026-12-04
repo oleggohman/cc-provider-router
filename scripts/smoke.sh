@@ -35,7 +35,8 @@
 # usage lists no model other than the subscription's own plus a zero-cost
 # shadow entry, and the transcript has no shadow-model or stub entries and
 # names the provider's model on its `msg_pr_*` rows. The error case still
-# shows the `[provider-router]` text and has no `msg_pr_*` step. The local,
+# shows the `[provider-router]` text and has no `msg_pr_*` step. switch-plain
+# also asserts `model checks` > 0 in /providers. The local,
 # free auto-mode check is scripts/automode-check.sh (npm run automode).
 # Never prints key values.
 
@@ -330,8 +331,9 @@ for c in $CASES; do
       # test request when it does not know the id (the router answers it
       # locally). Asserted from the transcript, not screen text: the step
       # that ran SMOKE_SW3 is a router-minted msg_pr_* step, so the switch
-      # back to the routed id took effect. Whether print mode sends the check
-      # at all is recorded in docs/design-notes.md.
+      # back to the routed id took effect, and /providers counts at least one
+      # check answered with a 200 (`model checks`), so the check was sent and
+      # answered, not skipped. Print mode and the check: docs/design-notes.md.
       set -- ${PROVIDERS[0]}
       u="$(upper "$1")"
       unset ANTHROPIC_CUSTOM_MODEL_OPTION
@@ -347,6 +349,11 @@ for c in $CASES; do
       case "$sw3" in
         msg_pr_*) pass "switch-plain-routed-after-switch" ;;
         *) fail "switch-plain-routed-after-switch" "the step that ran SMOKE_SW3_$u has id '${sw3:-none}', not a msg_pr_* step" ;;
+      esac
+      checks="$(jq -r 'select(.type=="result") | .result' "$OUT/switch-plain.jsonl" | grep -oE 'model checks [0-9]+' | tail -1)"
+      case "$checks" in
+        "model checks 0" | "") fail "switch-plain-model-check" "/providers shows '${checks:-no model checks counter}': the router answered no /model check" ;;
+        *) pass "switch-plain-model-check ($checks)" ;;
       esac
       ;;
     errors)

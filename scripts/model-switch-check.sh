@@ -215,7 +215,8 @@ case_switch_out_and_back() {
   say "scenario=text go" 12
   say "/model haiku" 6
   confirm_switch
-  say "Reply with the single word HAIKU-OK" 20
+  # The prompt must not hold the answer: the screen echoes what is typed.
+  say "Reply with exactly two words joined by a dash and nothing else: HAIKU and OK" 20
   say "/model custom:mock:m" 6
   confirm_switch
   say "and now the last question" 12
@@ -229,7 +230,7 @@ case_switch_out_and_back() {
   # The first call holds a system message and the prompt; the last one also
   # the earlier turns, rebuilt from the session history.
   [ -n "$last" ] && [ "$last" -ge 4 ] && [ "$last" -gt "${first:-0}" ] && note "the last mock request carries the earlier turns ($first -> $last messages)" || bad "the last mock request lacks the earlier turns ($first -> $last messages)"
-  screen_has "$name" "HAIKU-OK" && note "screen: HAIKU-OK (the haiku step)" || bad "screen lacks the haiku answer"
+  screen_has "$name" "HAIKU-OK" && note "screen: HAIKU-OK (the haiku step's answer; the prompt does not hold it)" || bad "screen lacks the haiku answer HAIKU-OK"
   verdict "$name"
 }
 
