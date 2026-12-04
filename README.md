@@ -196,7 +196,8 @@ on OpenRouter. This is a built-in provider, not the `custom:openrouter`
 entry shown under [Custom endpoints](#custom-endpoints), which uses
 Chat Completions.
 
-OpenRouter is unit-tested only until a live smoke run has been done.
+OpenRouter is live-verified with `amazon/ergo-1.0` (see
+[Verified status](#verified-status)).
 
 Two filters, set in the settings screen or in the [config file](#config-file):
 
@@ -764,6 +765,9 @@ If a write is cut short, the file may be incomplete. A bad file fails closed:
 | `error 401` / `error 403` | wrong key, or the key has no access to that model |
 | `error 404` | wrong model id or base URL; compare with `/providers models` |
 | `error 429`, or `credit balance is too low` | rate limit, or no credit on the provider account |
+| openrouter `error 404` `No allowed providers are available for the selected model` | `openrouterProviders` lists no host that serves this model (for example `amazon`, which is a maker, not a host): use hosts such as `amazon-bedrock`, `amazon-nova`; `/providers models` warns about a slug that is not a host |
+| `openrouter model <id> is not in openrouterModels; request refused` | add the model's maker or exact id to `openrouterModels`, or remove the filter |
+| `openrouter filter undetermined` / `openrouter models filter undetermined` | a filter is set but cannot be read (no valid entry, bad or unchecked config file): fix the value or the file; nothing is sent until then |
 | `unknown custom endpoint "x"` | the name in `custom:<name>:` must match a `customEndpoints` entry |
 | `malformed model id "..."` | a prefix with nothing after it: use `<prefix>:<model>` or `custom:<name>:<model>` |
 | `the conversation so far is not known to the router` | Claude Code was resumed or restarted mid-conversation (a plugin reload alone no longer causes it), or the history cannot be rebuilt: run `/clear` or `/compact` |
@@ -855,7 +859,7 @@ Providers (at the v0.1.0 release, Claude Code 2.1.323):
 | Anthropic Platform (`anthropic:`) | unit-tested; requests reach the API and `/providers models` works, no full live run |
 | OpenAI Platform (`openai:`) | unit-tested only |
 | xAI (`xai:`) | unit-tested only; no live run yet |
-| OpenRouter (`openrouter:`) | unit-tested only; no live run yet |
+| OpenRouter (`openrouter:`) | live-verified at v0.6.0 (Claude Code 2.1.334, `amazon/ergo-1.0`, hosts `amazon-bedrock, amazon-nova`, models `amazon`): routed main session, subagent, parallel and background subagents, `/providers models` and `/providers config`, a model outside `openrouterModels` refused locally. The model sometimes runs a command and then does not repeat its output, so single smoke cases can fail on the reply text |
 
 Auto mode and transport (Claude Code 2.1.325, local mock provider):
 auto mode with routed models (routed main session starting a subagent, a
