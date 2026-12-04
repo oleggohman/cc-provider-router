@@ -951,7 +951,11 @@ mock (switch in, routed to routed, out and back, refused). It saves and
 restores `model` in `~/.claude/settings.json` and uses a few small `haiku`
 steps on your subscription. It exits with 2 before starting anything when
 another run of it or of `scripts/smoke.sh` is active or the settings file is
-not valid JSON. A model you set yourself while it runs is left alone, unless
+not valid JSON. It also exits with 2 when an earlier run was killed before it
+put `model` back: it prints the value saved then, the current one and the path
+of `.provider-router-model.backup` (beside the settings file), and changes
+nothing. Set `model` yourself if needed and delete that file, or run again
+with `MODEL_GUARD_RECOVER=1` to put the saved value back. A model you set yourself while it runs is left alone, unless
 it is one the check itself switches to (`haiku`, `custom:mock:m`,
 `custom:mock:m2`): that cannot be told from the check's own change and is
 replaced by the value saved at the start. Putting the value back rewrites the
