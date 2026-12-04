@@ -949,7 +949,10 @@ npm run automode             # or scripts/automode-check.sh
 The `/model` switch check drives four interactive sessions against the same
 mock (switch in, routed to routed, out and back, refused). It saves and
 restores `model` in `~/.claude/settings.json` and uses a few small `haiku`
-steps on your subscription:
+steps on your subscription. It exits with 2 before starting anything when
+another run of it or of `scripts/smoke.sh` is active or the settings file is
+not valid JSON; a model you set yourself while it runs is left alone. Putting
+the value back rewrites the file in jq's formatting (2-space indent).:
 
 ```bash
 npm run switchcheck          # or scripts/model-switch-check.sh

@@ -70,29 +70,18 @@ PROVIDERS_WAIT=120  # seconds /providers may take to answer
 
 OUT="$(mktemp -d "${TMPDIR:-/tmp}/provider-router-smoke.XXXXXX")"
 
-# A successful /model saves the new model as the default in the user's
-# settings.json (`model`). Save it once and put it back when the run ends
-# (also on failure; an absent key stays absent, no other key is touched).
+# The user's `model` setting (scripts/lib/model-guard.sh, begun below once the
+# providers are known). Print mode's /model switches "for this session only"
+# and does not save the model (docs/design-notes.md, "Print mode"), so today
+# no case here changes the setting. The guard is for an engine release that
+# starts saving it: only a value this run can set (a routed id under test or
+# the switch cases' middle model) is put back; any other change is someone
+# else's and is left. It also keeps this run and scripts/model-switch-check.sh
+# from overlapping (one lock).
 USER_SETTINGS="$CONFIG_DIR/settings.json"
-SAVED_HAS=0 SAVED_MODEL=""
-if [ -f "$USER_SETTINGS" ]; then
-  jq -e 'has("model")' "$USER_SETTINGS" >/dev/null 2>&1 && SAVED_HAS=1
-  SAVED_MODEL="$(jq -r 'if has("model") then .model else "" end' "$USER_SETTINGS" 2>/dev/null)"
-fi
-restore_model() {
-  [ -f "$USER_SETTINGS" ] || return 0
-  local has=0 cur=""
-  jq -e 'has("model")' "$USER_SETTINGS" >/dev/null 2>&1 && has=1
-  cur="$(jq -r 'if has("model") then .model else "" end' "$USER_SETTINGS" 2>/dev/null)"
-  [ "$has" = "$SAVED_HAS" ] && [ "$cur" = "$SAVED_MODEL" ] && return 0
-  local tmp="$OUT/settings-restore.json"
-  if [ "$SAVED_HAS" = 1 ]; then jq --arg m "$SAVED_MODEL" '.model = $m' "$USER_SETTINGS" >"$tmp"
-  else jq 'del(.model)' "$USER_SETTINGS" >"$tmp"; fi
-  # cat keeps the file's inode and mode.
-  [ -s "$tmp" ] && cat "$tmp" >"$USER_SETTINGS"
-}
+. "$ROOT/scripts/lib/model-guard.sh"
 cleanup() {
-  restore_model
+  model_guard_end
   [ -n "${SMOKE_KEEP:-}" ] || rm -rf "$OUT"
 }
 trap cleanup EXIT
@@ -124,6 +113,12 @@ if [ -n "${SMOKE_ONLY:-}" ]; then
   PROVIDERS=(${kept[@]+"${kept[@]}"})
 fi
 [ ${#PROVIDERS[@]} -gt 0 ] || { echo "no provider configured; nothing to test"; exit 0; }
+
+# Before the first session: exit 2 when another run holds the lock or the
+# settings file is not a JSON object.
+OWN_MODELS=("${SMOKE_MAIN_MODEL:-haiku}")
+for p in "${PROVIDERS[@]}"; do OWN_MODELS+=("${p#* }"); done
+model_guard_begin "$USER_SETTINGS" "$OUT" "${OWN_MODELS[@]}" || exit 2
 
 # Plugin options for a --plugin-dir run (`name@inline` in pluginConfigs).
 SETTINGS="$OUT/settings.json"

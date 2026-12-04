@@ -7,7 +7,9 @@ usage:
 
 `run` starts `claude <claude args...>` in <cwd> (a temp directory, never the
 repo), sends each step at its time, and after <seconds> writes the raw
-screen bytes to <screen-log> and ends the session.
+screen bytes to <screen-log> and ends the session. It returns only once the
+child is gone (SIGTERM, then SIGKILL after 10 s), also on Ctrl-C or SIGTERM:
+the child has its own terminal session, so no signal of ours reaches it.
 
 A step is `<second>:<key>` or `<second>:text:<what to type>`, the second
 counted from the start. Keys: enter, esc, down, up, tab, ctrl-c.
@@ -28,6 +30,7 @@ import os
 import pty
 import re
 import select
+import signal
 import struct
 import sys
 import termios
@@ -66,26 +69,49 @@ def run(cwd, log, total, steps, args):
         os.environ['TERM'] = 'xterm-256color'
         os.execvp('claude', ['claude', *args])
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 160, 0, 0))
+    # SIGTERM unwinds through the finally below, like Ctrl-C.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     start, buf, i = time.time(), b'', 0
-    while time.time() - start < total:
-        ready, _, _ = select.select([fd], [], [], 0.2)
-        if ready:
-            try:
-                buf += os.read(fd, 65536)
-            except OSError:
-                break
-        while i < len(steps) and time.time() - start >= steps[i][0]:
-            try:
-                os.write(fd, steps[i][1])
-            except OSError:
-                pass
-            i += 1
-    with open(log, 'wb') as f:
-        f.write(buf)
     try:
-        os.kill(pid, 15)
-    except OSError:
-        pass
+        while time.time() - start < total:
+            ready, _, _ = select.select([fd], [], [], 0.2)
+            if ready:
+                try:
+                    buf += os.read(fd, 65536)
+                except OSError:
+                    break
+            while i < len(steps) and time.time() - start >= steps[i][0]:
+                try:
+                    os.write(fd, steps[i][1])
+                except OSError:
+                    pass
+                i += 1
+    finally:
+        with open(log, 'wb') as f:
+            f.write(buf)
+        stop(pid, fd)
+
+
+def stop(pid, fd):
+    """Ends the child and waits until it is gone: SIGTERM, SIGKILL after 10 s."""
+    for sig, limit in ((signal.SIGTERM, 10.0), (signal.SIGKILL, 5.0)):
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            return
+        end = time.time() + limit
+        while time.time() < end:
+            try:
+                if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                    return
+            except OSError:
+                return
+            # Keep the pty drained so the child's last writes do not block it.
+            try:
+                if select.select([fd], [], [], 0.1)[0]:
+                    os.read(fd, 65536)
+            except OSError:
+                time.sleep(0.1)
 
 
 if __name__ == '__main__':

@@ -29,8 +29,13 @@
 #
 # `/model` saves the new model as the default in ~/.claude/settings.json
 # (`model`). The value is read before the run and put back after every case,
-# also when the script fails (an absent key stays absent); no other key is
-# touched. Plugin options go through --settings.
+# also when the script fails (an absent key stays absent), by
+# scripts/lib/model-guard.sh; its header has the rules: one run at a time (a
+# lock beside the settings file, shared with scripts/smoke.sh; exit 2 when it
+# is held or the settings file is not a JSON object), a backup file that
+# outlives a killed run, only a value this script set is replaced, and what
+# the rewrite does to the file's formatting. Plugin options go through
+# --settings.
 #
 # Cost: no provider key is used (the provider is the local mock). The signed-in
 # subscription pays for the few small `haiku` steps (a start model and one
@@ -38,7 +43,7 @@
 #
 # Environment: SWITCH_KEEP=1 keeps the temp directory, SWITCH_CASES (subset,
 # default all). Needs claude, jq, python3 and curl. Exit 1 on any failed
-# assertion.
+# assertion, 2 when the run could not start.
 
 set -uo pipefail
 
@@ -51,44 +56,45 @@ CASES="${SWITCH_CASES:-switch-in switch-routed switch-out-and-back refused}"
 PREDICATE="$ROOT/scripts/probes/check-predicate.py"
 DRIVER="$ROOT/scripts/probes/drive-pty.py"
 SETTINGS_FILE="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+. "$ROOT/scripts/lib/model-guard.sh"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/provider-router-switch.XXXXXX")"
 MOCK_LOG="$WORK/mock.jsonl"
 : >"$MOCK_LOG"
 MOCK_PID=""
 
-# The user's `model` setting: saved once, put back by restore_model.
-SAVED_HAS=0 SAVED_MODEL=""
-if [ -f "$SETTINGS_FILE" ]; then
-  jq -e 'has("model")' "$SETTINGS_FILE" >/dev/null 2>&1 && SAVED_HAS=1
-  SAVED_MODEL="$(jq -r 'if has("model") then .model else "" end' "$SETTINGS_FILE" 2>/dev/null)"
-fi
-restore_model() {
-  [ -f "$SETTINGS_FILE" ] || return 0
-  local has=0 cur=""
-  jq -e 'has("model")' "$SETTINGS_FILE" >/dev/null 2>&1 && has=1
-  cur="$(jq -r 'if has("model") then .model else "" end' "$SETTINGS_FILE" 2>/dev/null)"
-  [ "$has" = "$SAVED_HAS" ] && [ "$cur" = "$SAVED_MODEL" ] && return 0
-  local tmp="$WORK/settings-restore.json"
-  if [ "$SAVED_HAS" = 1 ]; then jq --arg m "$SAVED_MODEL" '.model = $m' "$SETTINGS_FILE" >"$tmp"
-  else jq 'del(.model)' "$SETTINGS_FILE" >"$tmp"; fi
-  # cat keeps the file's inode and mode.
-  [ -s "$tmp" ] && cat "$tmp" >"$SETTINGS_FILE"
+# gone <pattern> <half seconds>: 0 once no process's command line matches,
+# 1 when the time is up.
+gone() {
+  local i=0
+  while pgrep -f "$1" >/dev/null; do
+    [ "$i" -lt "$2" ] || return 1
+    sleep 0.5
+    i=$((i + 1))
+  done
+}
+# reap <pattern> <seconds>: waits that long for the matching processes to
+# exit, then SIGTERM, then SIGKILL (5 s each); 1 if one is still there.
+reap() {
+  gone "$1" "$(($2 * 2))" && return 0
+  pkill -TERM -f "$1" 2>/dev/null
+  gone "$1" 10 && return 0
+  pkill -KILL -f "$1" 2>/dev/null
+  gone "$1" 10
 }
 # Waits for the case's claude child (found by its --settings path) to exit.
-wait_child() {
-  local i
-  for i in $(seq 1 30); do pgrep -f "$1" >/dev/null || return 0; sleep 0.5; done
-  pkill -f "$1" 2>/dev/null
-  sleep 1
-}
+wait_child() { reap "$1" 15 || echo "a claude child of $1 is still running" >&2; }
 cleanup() {
   [ -n "$MOCK_PID" ] && { kill "$MOCK_PID" 2>/dev/null; wait "$MOCK_PID" 2>/dev/null; }
-  pkill -f "$WORK/" 2>/dev/null
-  sleep 0.5
-  restore_model
+  # The setting goes back only once no child is left to write it.
+  reap "$WORK/" 0 || echo "a process under $WORK is still running" >&2
+  model_guard_end
   [ -n "${SWITCH_KEEP:-}" ] || rm -rf "$WORK"
 }
 trap cleanup EXIT
+
+# The user's `model` setting: saved before the first child, put back by
+# model_guard_restore. The own values are the ids the cases switch to.
+model_guard_begin "$SETTINGS_FILE" "$WORK" custom:mock:m custom:mock:m2 haiku || exit 2
 
 PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
 HOST="127.0.0.1:$PORT"
@@ -132,7 +138,7 @@ run_case() {
     --plugin-dir "$ROOT" --plugin-dir "$OBSERVER_DIR" --settings "$dir/settings.json" \
     --setting-sources project,local --strict-mcp-config --model "$model" --debug-file "$dir/debug.log" >/dev/null 2>&1
   wait_child "$dir/settings.json"
-  restore_model
+  model_guard_restore
   tail -n +"$((before + 1))" "$MOCK_LOG" >"$dir/mock.jsonl"
   # The screen as one line: colour codes dropped, other control sequences
   # turned into a space (drive-pty.py show also drops repeated lines, which

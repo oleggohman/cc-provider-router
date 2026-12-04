@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+# Self-test of scripts/lib/model-guard.sh, against settings files in a temp
+# directory only (never the user's own). No claude, no network.
+#
+# usage: scripts/model-guard-test.sh
+# Needs jq. Exit 1 on any failed assertion.
+
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+GUARD="$ROOT/scripts/lib/model-guard.sh"
+command -v jq >/dev/null || { echo "jq not found"; exit 2; }
+T="$(mktemp -d "${TMPDIR:-/tmp}/provider-router-guard-test.XXXXXX")"
+trap 'rm -rf "$T"' EXIT
+
+PASS=0 FAIL=0
+# t <name> <function>: runs one case in a subshell with its own directory
+# ($D), settings file ($F) and scratch directory ($W).
+t() {
+  local name="$1" d="$T/$2"
+  mkdir -p "$d/conf" "$d/work"
+  if (D="$d/conf" F="$d/conf/settings.json" W="$d/work"; . "$GUARD" 2>/dev/null || { echo "      cannot source $GUARD"; exit 1; }; "$2") >"$d/out" 2>&1; then
+    PASS=$((PASS + 1)); echo "PASS  $name"
+  else
+    FAIL=$((FAIL + 1)); echo "FAIL  $name"; sed 's/^/      /' "$d/out"
+  fi
+}
+eq() { [ "$1" = "$2" ] || { echo "expected: $2"; echo "     got: $1"; exit 1; }; }
+json() { jq -cS . "$F"; }
+clean() { [ ! -e "$D/.provider-router-model.lock" ] || { echo "lock left"; exit 1; }; [ ! -e "$D/.provider-router-model.backup" ] || { echo "backup left"; exit 1; }; }
+OWN="custom:mock:m custom:mock:m2 haiku"
+child() { jq --arg m "$1" '.model = $m' "$F" >"$W/child.json" && cat "$W/child.json" >"$F"; }
+
+string_value() {
+  echo '{"model":"opus","x":1}' >"$F"
+  model_guard_begin "$F" "$W" $OWN || exit 1
+  [ -s "$D/.provider-router-model.backup" ] || { echo "no backup before the first child"; exit 1; }
+  eq "$(jq -cS . "$D/.provider-router-model.backup")" '{"has":true,"model":"opus","own":["custom:mock:m","custom:mock:m2","haiku"]}'
+  child custom:mock:m
+  model_guard_restore || exit 1
+  eq "$(json)" '{"model":"opus","x":1}'
+  child custom:mock:m2
+  model_guard_end
+  eq "$(json)" '{"model":"opus","x":1}'
+  clean
+}
+
+absent_key() {
+  echo '{"x":1}' >"$F"
+  model_guard_begin "$F" "$W" $OWN || exit 1
+  child haiku
+  model_guard_end
+  eq "$(json)" '{"x":1}'
+  clean
+}
+
+null_value() {
+  echo '{"model":null,"x":1}' >"$F"
+  model_guard_begin "$F" "$W" $OWN || exit 1
+  child custom:mock:m
+  model_guard_end
+  eq "$(json)" '{"model":null,"x":1}'
+  clean
+}
+
+number_value() {
+  echo '{"model":7}' >"$F"
+  model_guard_begin "$F" "$W" $OWN || exit 1
+  child custom:mock:m
+  model_guard_end
+  eq "$(json)" '{"model":7}'
+}
+
+absent_file() {
+  model_guard_begin "$F" "$W" $OWN || exit 1
+  echo '{"model":"custom:mock:m","y":2}' >"$F"
+  model_guard_end
+  eq "$(json)" '{"y":2}'
+  clean
+}
+
+untouched_run() {
+  printf '{\n    "model": "opus",\n    "k": "caf\\u00e9"\n}\n' >"$F"
+  local before; before="$(cksum <"$F")"
+  model_guard_begin "$F" "$W" $OWN || exit 1
+  model_guard_restore || exit 1
+  model_guard_end
+  eq "$(cksum <"$F")" "$before"
+  clean
+}
+
+unparseable_at_begin() {
+  local text
+  for text in '{"model":"opus",}' '{"model":"opus"' '' '[1]' '"opus"' '{"model":"opus"} {"model":"x"}'; do
+    printf '%s' "$text" >"$F"
+    model_guard_begin "$F" "$W" $OWN
+    eq "$?" 2
+    eq "$(cat "$F")" "$text"
+    clean
+    # end without a successful begin touches nothing.
+    model_guard_end
+    eq "$(cat "$F")" "$text"
+  done
+}
+
+lock_held() {
+  echo '{"model":"opus"}' >"$F"
+  model_guard_begin "$F" "$W" $OWN || exit 1
+  child custom:mock:m
+  # A second run (its own process) while the first is alive.
+  bash -c '. "$1"; model_guard_begin "$2" "$3" custom:mock:m; rc=$?; model_guard_end; exit $rc' _ "$GUARD" "$F" "$W"
+  eq "$?" 2
+  eq "$(json)" '{"model":"custom:mock:m"}'
+  [ -d "$D/.provider-router-model.lock" ] || { echo "the second run removed the first run's lock"; exit 1; }
+  eq "$(jq -r .model "$D/.provider-router-model.backup")" opus
+  model_guard_end
+  eq "$(json)" '{"model":"opus"}'
+  clean
+}
+
+lock_without_pid() {
+  echo '{"model":"opus"}' >"$F"
+  mkdir "$D/.provider-router-model.lock"
+  model_guard_begin "$F" "$W" $OWN
+  eq "$?" 2
+  [ -d "$D/.provider-router-model.lock" ] || { echo "lock removed"; exit 1; }
+}
+
+# A dead pid: a child that has already exited.
+dead_pid() { bash -c 'echo $$'; }
+
+killed_run() {
+  # What a killed run leaves: its lock, its backup and the mock id.
+  echo '{"model":"custom:mock:m","x":1}' >"$F"
+  mkdir "$D/.provider-router-model.lock"
+  dead_pid >"$D/.provider-router-model.lock/pid"
+  echo '{"has":true,"model":"opus","own":["custom:mock:m"]}' >"$D/.provider-router-model.backup"
+  # The next run is another script: the backup's own list decides.
+  model_guard_begin "$F" "$W" openrouter:a/b || exit 1
+  eq "$(json)" '{"model":"opus","x":1}'
+  eq "$(jq -c '[.has, .model]' "$D/.provider-router-model.backup")" '[true,"opus"]'
+  echo '{"model":"openrouter:a/b","x":1}' >"$F"
+  model_guard_end
+  eq "$(json)" '{"model":"opus","x":1}'
+  clean
+}
+
+killed_run_absent_key() {
+  echo '{"model":"haiku","x":1}' >"$F"
+  echo '{"has":false,"model":null,"own":["haiku"]}' >"$D/.provider-router-model.backup"
+  model_guard_begin "$F" "$W" $OWN || exit 1
+  eq "$(json)" '{"x":1}'
+  model_guard_end
+  eq "$(json)" '{"x":1}'
+  clean
+}
+
+killed_run_then_user_change() {
+  # After the killed run the user picked a model: the old backup must not win.
+  echo '{"model":"sonnet"}' >"$F"
+  echo '{"has":true,"model":"opus","own":["custom:mock:m"]}' >"$D/.provider-router-model.backup"
+  model_guard_begin "$F" "$W" $OWN || exit 1
+  eq "$(json)" '{"model":"sonnet"}'
+  child custom:mock:m
+  model_guard_end
+  eq "$(json)" '{"model":"sonnet"}'
+  clean
+}
+
+foreign_value() {
+  echo '{"model":"opus"}' >"$F"
+  model_guard_begin "$F" "$W" $OWN || exit 1
+  child custom:mock:m
+  # The user switches in another session during the run.
+  child sonnet
+  model_guard_restore 2>"$W/err"
+  eq "$(json)" '{"model":"sonnet"}'
+  grep -q 'left as it is' "$W/err" || { echo "no warning"; cat "$W/err"; exit 1; }
+  # A later case sets the mock id again: the user's newer choice comes back.
+  child custom:mock:m
+  model_guard_end
+  eq "$(json)" '{"model":"sonnet"}'
+  clean
+}
+
+foreign_value_at_end() {
+  echo '{"model":"opus"}' >"$F"
+  model_guard_begin "$F" "$W" $OWN || exit 1
+  jq 'del(.model)' "$F" >"$W/c" && cat "$W/c" >"$F"
+  model_guard_end
+  eq "$(json)" '{}'
+  clean
+}
+
+unparseable_at_restore() {
+  echo '{"model":"opus"}' >"$F"
+  model_guard_begin "$F" "$W" $OWN || exit 1
+  printf '{"model":"custom:mock:m"' >"$F"
+  model_guard_restore && { echo "restore reported success"; exit 1; }
+  model_guard_end
+  eq "$(cat "$F")" '{"model":"custom:mock:m"'
+  [ ! -e "$D/.provider-router-model.lock" ] || { echo "lock left"; exit 1; }
+  eq "$(jq -r .model "$D/.provider-router-model.backup")" opus
+  # Once the file parses again, the next run puts the value back.
+  echo '{"model":"custom:mock:m"}' >"$F"
+  model_guard_begin "$F" "$W" $OWN || exit 1
+  eq "$(json)" '{"model":"opus"}'
+  model_guard_end
+  clean
+}
+
+changed_between_read_and_write() {
+  echo '{"model":"opus","other":1}' >"$F"
+  model_guard_begin "$F" "$W" $OWN || exit 1
+  child custom:mock:m
+  # Another writer changes another key after the guard read the file.
+  _mg_before_write() {
+    [ -e "$W/raced" ] && return 0
+    : >"$W/raced"
+    jq '.other = 2' "$F" >"$W/race.json" && cat "$W/race.json" >"$F"
+  }
+  model_guard_end
+  [ -e "$W/raced" ] || { echo "the hook did not run"; exit 1; }
+  eq "$(json)" '{"model":"opus","other":2}'
+  clean
+}
+
+t "a string value comes back, other keys kept, backup written before the first child" string_value
+t "an absent key stays absent" absent_key
+t "null comes back as null, not \"null\"" null_value
+t "a number comes back as a number" number_value
+t "an absent file: the key a child wrote is removed" absent_file
+t "a run that changed nothing leaves the file byte for byte" untouched_run
+t "a file that is not a JSON object: begin returns 2, nothing touched" unparseable_at_begin
+t "a second run while the first holds the lock returns 2" lock_held
+t "a lock without a pid counts as held" lock_without_pid
+t "a killed run's lock is taken over and its backup restored" killed_run
+t "a killed run's backup of an absent key removes the key" killed_run_absent_key
+t "a killed run's backup does not override a value the user set since" killed_run_then_user_change
+t "a value someone else set during the run is left, and kept at the end" foreign_value
+t "a key someone else removed during the run stays removed" foreign_value_at_end
+t "a file unparseable at restore is left; the backup stays for the next run" unparseable_at_restore
+t "a change to another key between read and write is kept" changed_between_read_and_write
+
+echo "model-guard: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
