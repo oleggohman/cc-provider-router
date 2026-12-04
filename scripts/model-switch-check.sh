@@ -101,7 +101,7 @@ trap cleanup EXIT
 
 # The user's `model` setting: saved before the first child, put back by
 # model_guard_restore. The own values are the ids the cases switch to.
-model_guard_begin "$SETTINGS_FILE" "$WORK" custom:mock:m custom:mock:m2 haiku || exit 2
+model_guard_begin "$SETTINGS_FILE" custom:mock:m custom:mock:m2 haiku || exit 2
 
 PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
 HOST="127.0.0.1:$PORT"

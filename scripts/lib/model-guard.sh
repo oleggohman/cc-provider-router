@@ -6,7 +6,7 @@
 # settings.json. The guard records the value before the first claude child
 # starts and puts it back afterwards:
 #
-#   model_guard_begin <settings.json> <scratch dir> <own value>...
+#   model_guard_begin <settings.json> <own value>...
 #       returns 2 (start nothing) when the guard cannot be set up
 #   model_guard_restore   after a case; the lock is kept
 #   model_guard_end       restore, then release the lock; does nothing when
@@ -16,11 +16,18 @@
 # save. Rules:
 # - One run at a time: the lock is the directory `.provider-router-model.lock`
 #   beside the settings file, holding the owner's pid. begin returns 2 while
-#   that process is alive; the lock of a process that is gone is taken over.
+#   that process is alive. The lock of a process that is gone is taken over,
+#   one run at a time (a second directory, `<lock>.takeover`, held only for
+#   the takeover). A lock without a pid, or a takeover directory left by a
+#   run killed inside it, counts as held: remove it by hand.
 # - The saved value and the own list are written to
 #   `.provider-router-model.backup` beside the lock before begin returns, so
-#   they outlive a killed run: the next begin restores from that file first.
-#   It is removed after a good restore.
+#   they outlive a killed run: the next begin restores from that file first,
+#   and says which value it replaces with which. It is removed after a good
+#   restore. That restore is skipped, with a warning naming both values, when
+#   the settings file was changed more than MODEL_GUARD_STALE_SECONDS (an
+#   hour) after the backup was written: the killed run was long gone by then,
+#   so the value is the user's own choice even if it is on the own list.
 # - A settings file that exists but is not one JSON object (caught mid-write,
 #   a comment, a trailing comma) is an error: 2 at begin, and a restore that
 #   leaves the file and keeps the backup. It is never read as "no model key".
@@ -28,16 +35,23 @@
 #   they were.
 # - Only a value from the own list is replaced. Any other value was set by
 #   someone else during the run (a `/model` in another session, an edit): it
-#   is left, with a warning, and becomes the value to restore from then on.
+#   is left, with a warning naming it and the value saved before, and becomes
+#   the value to restore from then on. The exception cannot be told apart: a
+#   model the user sets during the run that is on the own list (`haiku`, say)
+#   is taken for the run's own and replaced by the saved value.
 # - The restore is a read-modify-write of the whole file through jq, done only
 #   when the value differs. The file is then re-serialized: 2-space indent,
-#   jq's own escaping, a re-added `model` key last. It is written in place
-#   with cat (the inode, the mode and a symlinked file are kept), and only
-#   while the file's checksum is still the one that was read; otherwise the
-#   restore starts over. A writer landing between that check and the write
-#   can still lose its change.
+#   jq's own escaping, a re-added `model` key last. The new text is written
+#   to a temp file beside the settings file (beside its target when it is a
+#   symlink, which stays one; with the file's mode) and renamed over it, so
+#   the file is never empty or half written, whatever cuts the run. The
+#   rename happens only while the file's checksum is still the one that was
+#   read; otherwise the restore starts over. Residual: a writer landing
+#   between that check and the rename loses its change; the file gets a new
+#   inode; a run killed mid-restore can leave `<settings>.provider-router.<pid>`.
 
-MODEL_GUARD_FILE="" MODEL_GUARD_TMP="" MODEL_GUARD_LOCK="" MODEL_GUARD_BACKUP=""
+MODEL_GUARD_FILE="" MODEL_GUARD_LOCK="" MODEL_GUARD_BACKUP=""
+MODEL_GUARD_STALE_SECONDS="${MODEL_GUARD_STALE_SECONDS:-3600}"
 MODEL_GUARD_HELD=0
 # {"has": bool, "model": <the value>, "own": [ids]}
 MODEL_GUARD_SAVED=""
@@ -53,38 +67,73 @@ _mg_read() {
 
 _mg_sum() { if [ -e "$1" ]; then cksum <"$1"; else echo absent; fi; }
 
-# Called between the checksum re-check and the write; the self-test overrides it.
+_mg_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
+
+# The file a symlinked settings file points to (the path itself otherwise).
+_mg_target() {
+  local f="$1" l n=0
+  while [ -L "$f" ] && [ "$n" -lt 20 ]; do
+    l="$(readlink "$f")"
+    case "$l" in /*) f="$l" ;; *) f="$(dirname "$f")/$l" ;; esac
+    n=$((n + 1))
+  done
+  printf '%s\n' "$f"
+}
+
+# "model" as text for a message: the JSON value, or `absent`.
+_mg_show() { jq -nr --argjson v "$1" 'if $v.has then $v.model | tojson else "absent" end'; }
+
+# Called between the checksum re-check and the rename; the self-test overrides it.
 _mg_before_write() { :; }
 
+_mg_lock_pid() {
+  local pid=""
+  [ -f "$MODEL_GUARD_LOCK/pid" ] && read -r pid <"$MODEL_GUARD_LOCK/pid"
+  case "$pid" in '' | *[!0-9]*) pid="" ;; esac
+  printf '%s\n' "$pid"
+}
+
 _mg_lock() {
-  local pid try
-  for try in 1 2; do
-    if mkdir "$MODEL_GUARD_LOCK" 2>/dev/null; then
-      echo "$$" >"$MODEL_GUARD_LOCK/pid"
-      return 0
-    fi
-    pid="$(cat "$MODEL_GUARD_LOCK/pid" 2>/dev/null)"
-    case "$pid" in '' | *[!0-9]*) pid="" ;; esac
+  local pid
+  if mkdir "$MODEL_GUARD_LOCK" 2>/dev/null; then
+    echo "$$" >"$MODEL_GUARD_LOCK/pid"
+  else
+    pid="$(_mg_lock_pid)"
     if [ -z "$pid" ] || kill -0 "$pid" 2>/dev/null; then
       _mg_say "another run holds $MODEL_GUARD_LOCK${pid:+ (pid $pid)}; nothing started. Remove that directory if no run is active."
       return 1
     fi
-    _mg_say "taking over the lock of a run that is gone (pid $pid)"
-    rm -rf "$MODEL_GUARD_LOCK"
-  done
-  _mg_say "cannot take $MODEL_GUARD_LOCK; nothing started"
+    # The owner is gone. One run at a time may take the lock over: inside the
+    # takeover directory the pid is read again, so a lock another run has
+    # just taken is never removed.
+    mkdir "$MODEL_GUARD_LOCK.takeover" 2>/dev/null || {
+      _mg_say "another run is taking over $MODEL_GUARD_LOCK; nothing started. Remove $MODEL_GUARD_LOCK.takeover if no run is active."
+      return 1
+    }
+    pid="$(_mg_lock_pid)"
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+      _mg_say "taking over the lock of a run that is gone (pid $pid)"
+      rm -rf "$MODEL_GUARD_LOCK"
+      mkdir "$MODEL_GUARD_LOCK" 2>/dev/null && echo "$$" >"$MODEL_GUARD_LOCK/pid"
+    fi
+    rmdir "$MODEL_GUARD_LOCK.takeover" 2>/dev/null
+  fi
+  [ "$(_mg_lock_pid)" = "$$" ] && return 0
+  _mg_say "another run took $MODEL_GUARD_LOCK; nothing started"
   return 1
 }
 
 _mg_write_backup() {
-  printf '%s\n' "$1" >"$MODEL_GUARD_BACKUP.$$" && mv -f "$MODEL_GUARD_BACKUP.$$" "$MODEL_GUARD_BACKUP"
+  printf '%s\n' "$1" >"$MODEL_GUARD_BACKUP.$$" && mv -f "$MODEL_GUARD_BACKUP.$$" "$MODEL_GUARD_BACKUP" && return 0
+  rm -f "$MODEL_GUARD_BACKUP.$$"
+  return 1
 }
 
 # _mg_put <saved>: puts the saved value back. 0: the file holds it; 3: the
 # file holds a value that is not in the own list, left as it is; 1: the file
-# could not be read or kept changing, nothing written.
+# could not be read or written, or kept changing; it is as it was.
 _mg_put() {
-  local saved="$1" try sum cur tmp="$MODEL_GUARD_TMP/model-guard-restore.json"
+  local saved="$1" try sum cur target new
   for try in 1 2 3 4 5; do
     sum="$(_mg_sum "$MODEL_GUARD_FILE")"
     cur="$(_mg_read "$MODEL_GUARD_FILE")" || {
@@ -93,24 +142,49 @@ _mg_put() {
     }
     jq -ne --argjson s "$saved" --argjson c "$cur" '$s.has == $c.has and (($s.has | not) or $s.model == $c.model)' >/dev/null && return 0
     if ! jq -ne --argjson s "$saved" --argjson c "$cur" '$c.has and any($s.own[]; . == $c.model)' >/dev/null; then
-      _mg_say "\`model\` is now $(jq -nc --argjson c "$cur" 'if $c.has then $c.model else "absent" end'), not a value this run set: left as it is"
+      _mg_say "\`model\` is now $(_mg_show "$cur") (was $(_mg_show "$saved") before the run), not a value this run set: left as it is"
       return 3
     fi
-    jq --argjson s "$saved" 'if $s.has then .model = $s.model else del(.model) end' "$MODEL_GUARD_FILE" >"$tmp" 2>/dev/null && [ -s "$tmp" ] || continue
-    _mg_before_write
-    [ "$(_mg_sum "$MODEL_GUARD_FILE")" = "$sum" ] || continue
-    # cat keeps the file's inode and mode.
-    cat "$tmp" >"$MODEL_GUARD_FILE" && return 0
+    target="$(_mg_target "$MODEL_GUARD_FILE")"
+    new="$target.provider-router.$$"
+    # cp -p first: the new file gets the settings file's mode.
+    if cp -p "$target" "$new" 2>/dev/null \
+      && jq --argjson s "$saved" 'if $s.has then .model = $s.model else del(.model) end' "$target" >"$new" 2>/dev/null \
+      && [ -s "$new" ]; then
+      _mg_before_write
+      if [ "$(_mg_sum "$MODEL_GUARD_FILE")" = "$sum" ]; then
+        # A rename: the file is the old text or the new one, never between.
+        mv -f "$new" "$target" 2>/dev/null && return 0
+        rm -f "$new"
+        _mg_say "cannot replace $target; \`model\` not restored"
+        return 1
+      fi
+    fi
+    rm -f "$new"
   done
   _mg_say "$MODEL_GUARD_FILE kept changing; \`model\` not restored"
   return 1
 }
 
+# _mg_recover <old>: a killed run's backup. Puts its value back unless the
+# settings file changed long after the backup was written. 1 as _mg_put.
+_mg_recover() {
+  local old="$1" cur fm bm
+  cur="$(_mg_read "$MODEL_GUARD_FILE")" || return 1
+  fm="$(_mg_mtime "$MODEL_GUARD_FILE")" bm="$(_mg_mtime "$MODEL_GUARD_BACKUP")"
+  if [ -n "$fm" ] && [ -n "$bm" ] && [ "$fm" -gt "$((bm + MODEL_GUARD_STALE_SECONDS))" ]; then
+    _mg_say "an earlier run left $MODEL_GUARD_BACKUP holding \`model\` $(_mg_show "$old"), but the settings file was changed long after it and now has $(_mg_show "$cur"): left as it is. Set it yourself if $(_mg_show "$old") is the one you want."
+    return 0
+  fi
+  _mg_say "an earlier run did not restore \`model\`: now $(_mg_show "$cur"), putting back $(_mg_show "$old") from $MODEL_GUARD_BACKUP"
+  _mg_put "$old"
+}
+
 model_guard_begin() {
-  local file="$1" tmp="$2" dir cur old own
-  shift 2
+  local file="$1" dir cur old own
+  shift
   dir="$(dirname "$file")"
-  MODEL_GUARD_FILE="$file" MODEL_GUARD_TMP="$tmp"
+  MODEL_GUARD_FILE="$file"
   MODEL_GUARD_LOCK="$dir/.provider-router-model.lock" MODEL_GUARD_BACKUP="$dir/.provider-router-model.backup"
   _mg_read "$file" >/dev/null || {
     _mg_say "$file is not a JSON object (unreadable, or being written); nothing started"
@@ -122,8 +196,7 @@ model_guard_begin() {
   if [ -e "$MODEL_GUARD_BACKUP" ]; then
     old="$(jq -ce 'select(type == "object" and (.has | type == "boolean") and has("model") and (.own | type == "array"))' "$MODEL_GUARD_BACKUP" 2>/dev/null)"
     if [ -n "$old" ]; then
-      _mg_say "an earlier run did not restore \`model\`; restoring it from $MODEL_GUARD_BACKUP"
-      _mg_put "$old"
+      _mg_recover "$old"
       [ $? -ne 1 ] || { _mg_unlock; return 2; }
     else
       _mg_say "ignoring an unreadable $MODEL_GUARD_BACKUP"

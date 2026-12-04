@@ -33,7 +33,7 @@ child() { jq --arg m "$1" '.model = $m' "$F" >"$W/child.json" && cat "$W/child.j
 
 string_value() {
   echo '{"model":"opus","x":1}' >"$F"
-  model_guard_begin "$F" "$W" $OWN || exit 1
+  model_guard_begin "$F" $OWN || exit 1
   [ -s "$D/.provider-router-model.backup" ] || { echo "no backup before the first child"; exit 1; }
   eq "$(jq -cS . "$D/.provider-router-model.backup")" '{"has":true,"model":"opus","own":["custom:mock:m","custom:mock:m2","haiku"]}'
   child custom:mock:m
@@ -47,7 +47,7 @@ string_value() {
 
 absent_key() {
   echo '{"x":1}' >"$F"
-  model_guard_begin "$F" "$W" $OWN || exit 1
+  model_guard_begin "$F" $OWN || exit 1
   child haiku
   model_guard_end
   eq "$(json)" '{"x":1}'
@@ -56,7 +56,7 @@ absent_key() {
 
 null_value() {
   echo '{"model":null,"x":1}' >"$F"
-  model_guard_begin "$F" "$W" $OWN || exit 1
+  model_guard_begin "$F" $OWN || exit 1
   child custom:mock:m
   model_guard_end
   eq "$(json)" '{"model":null,"x":1}'
@@ -65,14 +65,14 @@ null_value() {
 
 number_value() {
   echo '{"model":7}' >"$F"
-  model_guard_begin "$F" "$W" $OWN || exit 1
+  model_guard_begin "$F" $OWN || exit 1
   child custom:mock:m
   model_guard_end
   eq "$(json)" '{"model":7}'
 }
 
 absent_file() {
-  model_guard_begin "$F" "$W" $OWN || exit 1
+  model_guard_begin "$F" $OWN || exit 1
   echo '{"model":"custom:mock:m","y":2}' >"$F"
   model_guard_end
   eq "$(json)" '{"y":2}'
@@ -82,7 +82,7 @@ absent_file() {
 untouched_run() {
   printf '{\n    "model": "opus",\n    "k": "caf\\u00e9"\n}\n' >"$F"
   local before; before="$(cksum <"$F")"
-  model_guard_begin "$F" "$W" $OWN || exit 1
+  model_guard_begin "$F" $OWN || exit 1
   model_guard_restore || exit 1
   model_guard_end
   eq "$(cksum <"$F")" "$before"
@@ -93,7 +93,7 @@ unparseable_at_begin() {
   local text
   for text in '{"model":"opus",}' '{"model":"opus"' '' '[1]' '"opus"' '{"model":"opus"} {"model":"x"}'; do
     printf '%s' "$text" >"$F"
-    model_guard_begin "$F" "$W" $OWN
+    model_guard_begin "$F" $OWN
     eq "$?" 2
     eq "$(cat "$F")" "$text"
     clean
@@ -105,10 +105,10 @@ unparseable_at_begin() {
 
 lock_held() {
   echo '{"model":"opus"}' >"$F"
-  model_guard_begin "$F" "$W" $OWN || exit 1
+  model_guard_begin "$F" $OWN || exit 1
   child custom:mock:m
   # A second run (its own process) while the first is alive.
-  bash -c '. "$1"; model_guard_begin "$2" "$3" custom:mock:m; rc=$?; model_guard_end; exit $rc' _ "$GUARD" "$F" "$W"
+  bash -c '. "$1"; model_guard_begin "$2" custom:mock:m; rc=$?; model_guard_end; exit $rc' _ "$GUARD" "$F"
   eq "$?" 2
   eq "$(json)" '{"model":"custom:mock:m"}'
   [ -d "$D/.provider-router-model.lock" ] || { echo "the second run removed the first run's lock"; exit 1; }
@@ -121,7 +121,7 @@ lock_held() {
 lock_without_pid() {
   echo '{"model":"opus"}' >"$F"
   mkdir "$D/.provider-router-model.lock"
-  model_guard_begin "$F" "$W" $OWN
+  model_guard_begin "$F" $OWN
   eq "$?" 2
   [ -d "$D/.provider-router-model.lock" ] || { echo "lock removed"; exit 1; }
 }
@@ -136,7 +136,7 @@ killed_run() {
   dead_pid >"$D/.provider-router-model.lock/pid"
   echo '{"has":true,"model":"opus","own":["custom:mock:m"]}' >"$D/.provider-router-model.backup"
   # The next run is another script: the backup's own list decides.
-  model_guard_begin "$F" "$W" openrouter:a/b || exit 1
+  model_guard_begin "$F" openrouter:a/b || exit 1
   eq "$(json)" '{"model":"opus","x":1}'
   eq "$(jq -c '[.has, .model]' "$D/.provider-router-model.backup")" '[true,"opus"]'
   echo '{"model":"openrouter:a/b","x":1}' >"$F"
@@ -148,7 +148,7 @@ killed_run() {
 killed_run_absent_key() {
   echo '{"model":"haiku","x":1}' >"$F"
   echo '{"has":false,"model":null,"own":["haiku"]}' >"$D/.provider-router-model.backup"
-  model_guard_begin "$F" "$W" $OWN || exit 1
+  model_guard_begin "$F" $OWN || exit 1
   eq "$(json)" '{"x":1}'
   model_guard_end
   eq "$(json)" '{"x":1}'
@@ -159,7 +159,7 @@ killed_run_then_user_change() {
   # After the killed run the user picked a model: the old backup must not win.
   echo '{"model":"sonnet"}' >"$F"
   echo '{"has":true,"model":"opus","own":["custom:mock:m"]}' >"$D/.provider-router-model.backup"
-  model_guard_begin "$F" "$W" $OWN || exit 1
+  model_guard_begin "$F" $OWN || exit 1
   eq "$(json)" '{"model":"sonnet"}'
   child custom:mock:m
   model_guard_end
@@ -169,13 +169,15 @@ killed_run_then_user_change() {
 
 foreign_value() {
   echo '{"model":"opus"}' >"$F"
-  model_guard_begin "$F" "$W" $OWN || exit 1
+  model_guard_begin "$F" $OWN || exit 1
   child custom:mock:m
   # The user switches in another session during the run.
   child sonnet
   model_guard_restore 2>"$W/err"
   eq "$(json)" '{"model":"sonnet"}'
   grep -q 'left as it is' "$W/err" || { echo "no warning"; cat "$W/err"; exit 1; }
+  # The warning names the value the run had saved, so it is not lost.
+  grep 'left as it is' "$W/err" | grep -q 'was "opus"' || { echo "the warning does not name the saved value"; cat "$W/err"; exit 1; }
   # A later case sets the mock id again: the user's newer choice comes back.
   child custom:mock:m
   model_guard_end
@@ -185,7 +187,7 @@ foreign_value() {
 
 foreign_value_at_end() {
   echo '{"model":"opus"}' >"$F"
-  model_guard_begin "$F" "$W" $OWN || exit 1
+  model_guard_begin "$F" $OWN || exit 1
   jq 'del(.model)' "$F" >"$W/c" && cat "$W/c" >"$F"
   model_guard_end
   eq "$(json)" '{}'
@@ -194,7 +196,7 @@ foreign_value_at_end() {
 
 unparseable_at_restore() {
   echo '{"model":"opus"}' >"$F"
-  model_guard_begin "$F" "$W" $OWN || exit 1
+  model_guard_begin "$F" $OWN || exit 1
   printf '{"model":"custom:mock:m"' >"$F"
   model_guard_restore && { echo "restore reported success"; exit 1; }
   model_guard_end
@@ -203,7 +205,7 @@ unparseable_at_restore() {
   eq "$(jq -r .model "$D/.provider-router-model.backup")" opus
   # Once the file parses again, the next run puts the value back.
   echo '{"model":"custom:mock:m"}' >"$F"
-  model_guard_begin "$F" "$W" $OWN || exit 1
+  model_guard_begin "$F" $OWN || exit 1
   eq "$(json)" '{"model":"opus"}'
   model_guard_end
   clean
@@ -211,7 +213,7 @@ unparseable_at_restore() {
 
 changed_between_read_and_write() {
   echo '{"model":"opus","other":1}' >"$F"
-  model_guard_begin "$F" "$W" $OWN || exit 1
+  model_guard_begin "$F" $OWN || exit 1
   child custom:mock:m
   # Another writer changes another key after the guard read the file.
   _mg_before_write() {
@@ -223,6 +225,81 @@ changed_between_read_and_write() {
   [ -e "$W/raced" ] || { echo "the hook did not run"; exit 1; }
   eq "$(json)" '{"model":"opus","other":2}'
   clean
+}
+
+write_fails() {
+  echo '{"model":"opus","keep":{"a":1}}' >"$F"
+  model_guard_begin "$F" $OWN || exit 1
+  child custom:mock:m
+  # A write cut short: an in-place write through cat would empty the file,
+  # and the rename fails.
+  cat() { : >"$F"; return 1; }
+  mv() { return 1; }
+  model_guard_restore && { echo "restore reported success"; exit 1; }
+  unset -f cat mv
+  eq "$(json)" '{"keep":{"a":1},"model":"custom:mock:m"}'
+  eq "$(ls -A "$D" | grep -v -e '^settings.json$' -e '^.provider-router-model.lock$' -e '^.provider-router-model.backup$')" ""
+  model_guard_end
+  eq "$(json)" '{"keep":{"a":1},"model":"opus"}'
+  clean
+}
+
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+
+symlink_and_mode() {
+  mkdir "$D/dotfiles"
+  echo '{"model":"opus"}' >"$D/dotfiles/s.json"
+  chmod 600 "$D/dotfiles/s.json"
+  ln -s dotfiles/s.json "$F"
+  model_guard_begin "$F" $OWN || exit 1
+  child custom:mock:m
+  model_guard_end
+  [ -L "$F" ] || { echo "the symlink was replaced by a file"; exit 1; }
+  eq "$(jq -c . "$D/dotfiles/s.json")" '{"model":"opus"}'
+  eq "$(mode_of "$D/dotfiles/s.json")" 600
+  eq "$(ls -A "$D/dotfiles")" s.json
+  clean
+}
+
+takeover_race() {
+  local n i holders
+  for n in 1 2 3 4 5 6 7 8 9 10; do
+    echo '{"model":"opus"}' >"$F"
+    rm -rf "$D/.provider-router-model.lock" "$D/.provider-router-model.backup" "$W"/held.*
+    mkdir "$D/.provider-router-model.lock"
+    dead_pid >"$D/.provider-router-model.lock/pid"
+    for i in 1 2 3 4; do
+      # A holder stays alive until every other run has tried.
+      bash -c '. "$1"; model_guard_begin "$2" custom:mock:m 2>/dev/null || exit 0; : >"$3/held.$$"; sleep 1; model_guard_end' _ "$GUARD" "$F" "$W" &
+    done
+    wait
+    holders="$(ls "$W" | grep -c '^held\.')"
+    eq "iteration $n: $holders holder(s)" "iteration $n: 1 holder(s)"
+  done
+  clean
+}
+
+killed_run_then_user_picks_own_value() {
+  # Long after the killed run the user picked a model that is on the own
+  # list: the old backup must not replace it, and the warning names both.
+  echo '{"has":true,"model":"opus","own":["custom:mock:m","haiku"]}' >"$D/.provider-router-model.backup"
+  touch -t 202601010000 "$D/.provider-router-model.backup"
+  echo '{"model":"haiku"}' >"$F"
+  model_guard_begin "$F" $OWN 2>"$W/err" || exit 1
+  eq "$(json)" '{"model":"haiku"}'
+  grep -q '"opus"' "$W/err" && grep -q '"haiku"' "$W/err" || { echo "the warning does not name both values"; cat "$W/err"; exit 1; }
+  model_guard_end
+  eq "$(json)" '{"model":"haiku"}'
+  clean
+}
+
+killed_run_message() {
+  echo '{"model":"custom:mock:m"}' >"$F"
+  echo '{"has":true,"model":"opus","own":["custom:mock:m"]}' >"$D/.provider-router-model.backup"
+  model_guard_begin "$F" $OWN 2>"$W/err" || exit 1
+  grep -q '"custom:mock:m"' "$W/err" && grep -q '"opus"' "$W/err" || { echo "the message does not name the replaced and the restored value"; cat "$W/err"; exit 1; }
+  model_guard_end
+  eq "$(json)" '{"model":"opus"}'
 }
 
 t "a string value comes back, other keys kept, backup written before the first child" string_value
@@ -241,6 +318,11 @@ t "a value someone else set during the run is left, and kept at the end" foreign
 t "a key someone else removed during the run stays removed" foreign_value_at_end
 t "a file unparseable at restore is left; the backup stays for the next run" unparseable_at_restore
 t "a change to another key between read and write is kept" changed_between_read_and_write
+t "a write cut short leaves the whole file; nothing is written in place" write_fails
+t "a symlinked settings file stays a symlink and keeps its mode" symlink_and_mode
+t "four runs taking over one stale lock: exactly one holds it" takeover_race
+t "a killed run's backup does not replace an own-list value the user picked long after" killed_run_then_user_picks_own_value
+t "restoring from a killed run's backup names the replaced and the restored value" killed_run_message
 
 echo "model-guard: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

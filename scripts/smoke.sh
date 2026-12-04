@@ -119,7 +119,7 @@ fi
 # settings file is not a JSON object.
 OWN_MODELS=("${SMOKE_MAIN_MODEL:-haiku}")
 for p in "${PROVIDERS[@]}"; do OWN_MODELS+=("${p#* }"); done
-model_guard_begin "$USER_SETTINGS" "$OUT" "${OWN_MODELS[@]}" || exit 2
+model_guard_begin "$USER_SETTINGS" "${OWN_MODELS[@]}" || exit 2
 
 # Plugin options for a --plugin-dir run (`name@inline` in pluginConfigs).
 SETTINGS="$OUT/settings.json"

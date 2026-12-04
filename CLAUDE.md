@@ -47,7 +47,7 @@ are in `README.md`; the engine behaviour the design depends on is in
   `/model` switch check (mock provider; saves and restores `model` in
   `~/.claude/settings.json`). `scripts/lib/model-guard.sh`: that save and
   restore, sourced by both (one lock, a backup that outlives a killed run,
-  rules in its header; self-test `scripts/model-guard-test.sh`, temp files
+  the file replaced by a rename, never written in place; rules in its header; self-test `scripts/model-guard-test.sh`, temp files
   only). `scripts/probes/`: engine-fact probes, among
   them `scripts/probes/model-check-probe/` (records and answers the `/model`
   check; manifest `manifest.json`, copied into place by

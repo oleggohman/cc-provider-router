@@ -951,8 +951,11 @@ mock (switch in, routed to routed, out and back, refused). It saves and
 restores `model` in `~/.claude/settings.json` and uses a few small `haiku`
 steps on your subscription. It exits with 2 before starting anything when
 another run of it or of `scripts/smoke.sh` is active or the settings file is
-not valid JSON; a model you set yourself while it runs is left alone. Putting
-the value back rewrites the file in jq's formatting (2-space indent).
+not valid JSON. A model you set yourself while it runs is left alone, unless
+it is one the check itself switches to (`haiku`, `custom:mock:m`,
+`custom:mock:m2`): that cannot be told from the check's own change and is
+replaced by the value saved at the start. Putting the value back rewrites the
+file in jq's formatting (2-space indent), through a temp file renamed over it.
 `SWITCH_SLOW=2` doubles its fixed waits on a slow machine:
 
 ```bash
