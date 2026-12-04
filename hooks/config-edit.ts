@@ -25,10 +25,12 @@ import {
   codeOf,
   configFileLine,
   endpointEntry,
+  normalizeModelEntries,
   normalizeProviderSlugs,
   notFound,
   secretsOf,
   shownUrl,
+  splitList,
   windowEntry,
   type Config,
   type ConfigFile,
@@ -54,7 +56,7 @@ export type ConfigView = { options: Options; file?: ConfigFile; io?: ConfigIO; r
 
 // The fields the config file holds; `set` / `unset` accept exactly these
 // (matched case-insensitively), in the order the show lists them.
-export const CONFIG_FIELDS = ['openrouterProviders', 'customEndpoints', 'contextWindows', 'autoModeClassifier'] as const
+export const CONFIG_FIELDS = ['openrouterProviders', 'openrouterModels', 'customEndpoints', 'contextWindows', 'autoModeClassifier'] as const
 export type ConfigField = (typeof CONFIG_FIELDS)[number]
 
 type Source = 'settings' | 'file' | 'default'
@@ -76,17 +78,19 @@ function listSource(view: ConfigView, field: 'customEndpoints' | 'contextWindows
   return view.file && view.file.status !== 'missing' && Array.isArray(items) && items.length > 0 ? 'file' : 'default'
 }
 
-// Mirrors openrouterFilterOf: a settings value decides when non-empty or of a
-// wrong type; else the file (also when it is unread or bad: that is what
-// makes the filter undetermined); else the default.
-function filterSource(view: ConfigView): Source {
-  const opt: unknown = view.options.openrouterProviders
+type FilterField = 'openrouterProviders' | 'openrouterModels'
+
+// Mirrors openrouterFilterOf / openrouterModelsOf: a settings value decides
+// when non-empty or of a wrong type; else the file (also when it is unread or
+// bad: that is what makes the filter undetermined); else the default.
+function filterSource(view: ConfigView, field: FilterField): Source {
+  const opt: unknown = view.options[field]
   if (opt !== undefined && !Array.isArray(opt) && typeof opt !== 'string') return 'settings'
   if (Array.isArray(opt) ? opt.length > 0 : typeof opt === 'string' && opt.trim() !== '') return 'settings'
   const f = view.file
   if (!f) return 'default'
   if (f.status === 'unread' || f.status === 'error') return 'file'
-  return fileHas(f, 'openrouterProviders') ? 'file' : 'default'
+  return fileHas(f, field) ? 'file' : 'default'
 }
 
 // The classifier is on only when no source says otherwise, so the source is
@@ -111,9 +115,9 @@ function skipped(cfg: Config, field: ConfigField, source: Source): string {
   return n > 0 ? ` (${n} ${n === 1 ? 'entry' : 'entries'} skipped)` : ''
 }
 
-function filterValue(f: Config['openrouterFilter']): string {
-  if (f.kind === 'only') return `only ${f.slugs.join(', ')}`
-  if (f.kind === 'none') return 'none (no provider restriction)'
+function filterValue(f: Config['openrouterFilter'] | Config['openrouterModels'], none: string): string {
+  if (f.kind === 'only') return `only ${('slugs' in f ? f.slugs : f.entries).join(', ')}`
+  if (f.kind === 'none') return none
   return `undetermined (${f.reason}); openrouter: requests are refused`
 }
 
@@ -123,11 +127,13 @@ export function configShowText(cfg: Config, view: ConfigView): string {
   if (cfg.file) lines.push(configFileLine(cfg.file))
   const endpoints = [...cfg.custom].map(([name, ep]) => `${name}=${shownUrl(ep.url)}`)
   const windows = [...cfg.contextWindows].map(([model, tokens]) => `${model}=${tokens}`)
-  const filterFrom = filterSource(view)
+  const filterFrom = filterSource(view, 'openrouterProviders')
+  const modelsFrom = filterSource(view, 'openrouterModels')
   const endpointsFrom = listSource(view, 'customEndpoints')
   const windowsFrom = listSource(view, 'contextWindows')
   const classifierFrom = classifierSource(cfg, view)
-  lines.push(`  openrouterProviders: ${filterValue(cfg.openrouterFilter)} [${filterFrom}]${skipped(cfg, 'openrouterProviders', filterFrom)}`)
+  lines.push(`  openrouterProviders: ${filterValue(cfg.openrouterFilter, 'none (no provider restriction)')} [${filterFrom}]${skipped(cfg, 'openrouterProviders', filterFrom)}`)
+  lines.push(`  openrouterModels: ${filterValue(cfg.openrouterModels, 'none (no model restriction)')} [${modelsFrom}]${skipped(cfg, 'openrouterModels', modelsFrom)}`)
   lines.push(`  customEndpoints: ${endpoints.length > 0 ? endpoints.join(', ') : 'none'} [${endpointsFrom}]${skipped(cfg, 'customEndpoints', endpointsFrom)}`)
   lines.push(`  contextWindows: ${windows.length > 0 ? windows.join(', ') : 'none'} [${windowsFrom}]${skipped(cfg, 'contextWindows', windowsFrom)}`)
   lines.push(`  autoModeClassifier: ${cfg.autoModeClassifier ? 'on' : 'off'} [${classifierFrom}]`)
@@ -170,13 +176,16 @@ function valueOf(field: ConfigField, value: string, secrets: readonly string[]):
     const v = lower.trim()
     return v === 'true' || v === 'false' ? { ok: true, json: v === 'true' } : { ok: false, reason: 'expected true or false' }
   }
-  if (field === 'openrouterProviders') {
-    const items = value.split(/[\s,]+/).filter(Boolean)
+  if (field === 'openrouterProviders' || field === 'openrouterModels') {
+    const items = splitList(value, 'slug')
     if (items.length === 0) return { ok: false, reason: 'the list is empty; use unset to remove the filter' }
     const warnings: string[] = []
-    const slugs = normalizeProviderSlugs(items, field, warnings, secrets)
-    if (warnings.length > 0) return { ok: false, reason: `${warnings.length} ${warnings.length === 1 ? 'entry is not a valid provider slug' : 'entries are not valid provider slugs'} (like z-ai or deepinfra/fp8)` }
-    return { ok: true, json: slugs }
+    const hosts = field === 'openrouterProviders'
+    const entries = hosts ? normalizeProviderSlugs(items, field, warnings, secrets) : normalizeModelEntries(items, field, warnings, secrets)
+    const what = hosts ? 'provider slug' : 'model entry'
+    const example = hosts ? 'z-ai or deepinfra/fp8' : 'amazon or amazon/ergo-1.0'
+    if (warnings.length > 0) return { ok: false, reason: `${warnings.length} ${warnings.length === 1 ? `entry is not a valid ${what}` : `entries are not valid ${what === 'model entry' ? 'model entries' : 'provider slugs'}`} (like ${example})` }
+    return { ok: true, json: entries }
   }
   const items = value.split(',').map(x => x.trim()).filter(Boolean)
   if (items.length === 0) return { ok: false, reason: 'the list is empty; use unset to remove the field' }
@@ -232,7 +241,7 @@ function overrideNote(action: 'set' | 'unset', field: ConfigField, newValue: unk
     if (action === 'set' && newValue === false) return ''
     return 'note: the settings say false, so the classifier stays off whatever the file says.'
   }
-  const from = field === 'openrouterProviders' ? filterSource(view) : listSource(view, field)
+  const from = field === 'openrouterProviders' || field === 'openrouterModels' ? filterSource(view, field) : listSource(view, field)
   return from === 'settings' ? `note: the settings hold a non-empty ${field}; it wins over the file, so this change takes effect once that setting is cleared.` : ''
 }
 

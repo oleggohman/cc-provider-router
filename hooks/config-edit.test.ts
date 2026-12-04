@@ -199,6 +199,52 @@ describe('config set / unset', () => {
     expect(t).toContain('Gw=http://GW.Example:4000/V1 [file]')
   })
 
+  test('show prints openrouterModels with its source', () => {
+    const none = show({}, missing())
+    expect(none).toContain('openrouterModels: none (no model restriction) [default]')
+    const f = show({}, loaded({ openrouterModels: [' Amazon ', 'Meta-Llama/Llama-3'] }))
+    expect(f).toContain('openrouterModels: only amazon, meta-llama/llama-3 [file]')
+    const s = show({ openrouterModels: 'amazon, meta-llama' }, loaded({ openrouterModels: ['x'] }))
+    expect(s).toContain('openrouterModels: only amazon, meta-llama [settings]')
+    const bad = show({}, loaded({ openrouterModels: ['NOT!MODEL', 'amazon'] }))
+    expect(bad).toContain('openrouterModels: only amazon [file] (1 entry skipped)')
+  })
+
+  test('set openrouterModels writes a normalized list; unset removes it', async () => {
+    const r = rig()
+    const t = await r.run('set openrouterModels Amazon, meta-llama  Amazon/Ergo-1.0')
+    expect(JSON.parse(r.writes[0]!.text)).toEqual({ openrouterModels: ['amazon', 'meta-llama', 'amazon/ergo-1.0'] })
+    expect(t).toContain('openrouterModels: only amazon, meta-llama, amazon/ergo-1.0 [file]')
+    const u = await r.run('unset openrouterModels')
+    expect(JSON.parse(r.writes[1]!.text)).toEqual({})
+    expect(u).toContain('openrouterModels: none (no model restriction) [default]')
+  })
+
+  test('set openrouterModels refuses an invalid entry or an empty list without echo', async () => {
+    const r = rig()
+    const bad = await r.run('set openrouterModels amazon, bad!entry$')
+    expect(bad).toContain('config set refused')
+    expect(bad).not.toContain('bad!entry')
+    expect(await r.run('set openrouterModels ,, ,')).toContain('empty')
+    expect(await r.run('set openrouterModels a/b/c')).toContain('config set refused')
+    expect(r.writes.length).toBe(0)
+  })
+
+  test('set openrouterProviders with two space-separated slugs writes two slugs', async () => {
+    const r = rig()
+    await r.run('set openrouterProviders amazon-bedrock amazon-nova')
+    expect(JSON.parse(r.writes[0]!.text)).toEqual({ openrouterProviders: ['amazon-bedrock', 'amazon-nova'] })
+  })
+
+  test('settings note for openrouterModels, from a string setting too', async () => {
+    const r = rig({}, { openrouterModels: ['deepinfra'] })
+    expect(await r.run('set openrouterModels amazon')).toContain('settings hold a non-empty openrouterModels; it wins over the file')
+    const s = rig({}, { openrouterModels: 'deepinfra' })
+    expect(await s.run('set openrouterModels amazon')).toContain('it wins over the file')
+    const n = rig({}, { openrouterProviders: ['deepinfra'] })
+    expect(await n.run('set openrouterModels amazon')).not.toContain('it wins over the file')
+  })
+
   test('autoModeClassifier takes true or false as a boolean', async () => {
     const r = rig()
     await r.run('set autoModeClassifier FALSE')

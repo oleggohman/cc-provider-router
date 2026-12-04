@@ -48,12 +48,12 @@ function keyHint(p: KeyedProvider): string {
   return `${KEY_SOURCES[p].env} or /config ${KEY_SOURCES[p].field}`
 }
 
-// The openrouterProviders filter as shown (config.ts: `undetermined` refuses
-// every openrouter: request).
-function filterLine(f: Config['openrouterFilter']): string {
-  if (f.kind === 'only') return `openrouter filter: only ${f.slugs.join(', ')}`
-  if (f.kind === 'none') return 'openrouter filter: none (no provider restriction)'
-  return `openrouter filter: undetermined (${f.reason}); openrouter: requests are refused`
+// The openrouterProviders (hosts) and openrouterModels filters as shown
+// (config.ts: `undetermined` refuses every openrouter: request).
+function filterLine(label: 'hosts' | 'models', f: Config['openrouterFilter'] | Config['openrouterModels']): string {
+  if (f.kind === 'only') return `openrouter ${label}: only ${('slugs' in f ? f.slugs : f.entries).join(', ')}`
+  if (f.kind === 'none') return `openrouter ${label}: none (no ${label === 'hosts' ? 'provider' : 'model'} restriction)`
+  return `openrouter ${label}: undetermined (${f.reason}); openrouter: requests are refused`
 }
 
 // `transport`: the provider transport this module load uses (transport.ts),
@@ -67,7 +67,8 @@ export function statusText(cfg: Config, stats: ShadowCounters, transport?: Trans
     lines.push(`  ${r.label.padEnd(width)}  ${shownUrl(r.baseUrl)}  key: ${key}`)
   }
   if (cfg.custom.size === 0) lines.push('  custom: none (add name=url to the /config field customEndpoints)')
-  lines.push(filterLine(cfg.openrouterFilter))
+  lines.push(filterLine('hosts', cfg.openrouterFilter))
+  lines.push(filterLine('models', cfg.openrouterModels))
   if (transport) lines.push(transportLine(transport))
   if (cfg.file) lines.push(configFileLine(cfg.file))
   lines.push(`autoModeClassifier: ${cfg.autoModeClassifier ? 'on' : 'off (auto mode refuses its classifier requests once a routed step ran, or before any step)'}`)

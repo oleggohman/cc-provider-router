@@ -215,11 +215,11 @@ Fix: split multi-value strings everywhere; list real ids; add a separate
 **Files:**
 - Modify: `hooks/config-edit.ts`, `hooks/config-edit.test.ts`, `hooks/providers-command.ts` (`filterLine`)
 
-- [ ] test: "settings wins" note for `openrouterModels`
-- [ ] test: show prints `openrouterModels` with source; `set openrouterModels amazon, meta-llama` writes a normalized list; invalid entry refused without echo; `unset` works
-- [ ] test: `set openrouterProviders amazon-bedrock amazon-nova` writes two slugs
-- [ ] implement: generalize `filterSource(view, field)`, `overrideNote` and `valueOf` for `openrouterModels`; `filterLine` says "hosts" and gains a models line
-- [ ] run tests - must pass before next task
+- [x] test: "settings wins" note for `openrouterModels`
+- [x] test: show prints `openrouterModels` with source; `set openrouterModels amazon, meta-llama` writes a normalized list; invalid entry refused without echo; `unset` works
+- [x] test: `set openrouterProviders amazon-bedrock amazon-nova` writes two slugs
+- [x] implement: generalize `filterSource(view, field)`, `overrideNote` and `valueOf` for `openrouterModels`; `filterLine` says "hosts" and gains a models line
+- [x] run tests - must pass before next task
 
 ### Task 7: Verify acceptance criteria
 - [ ] `npm test` (unit + curl integration), tsc exit 0, `claude plugin validate .`

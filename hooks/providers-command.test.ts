@@ -144,13 +144,16 @@ describe('openrouter row', () => {
     expect(noKey).toMatch(/openrouter\s+https:\/\/openrouter\.ai\/api\s+key: no \(set OPENROUTER_API_KEY or \/config openrouterApiKey\)/)
   })
 
-  test('the filter line: only, none, undetermined', () => {
-    const only = statusText(cfg({ openrouter: OR }, { openrouterFilter: { kind: 'only', slugs: ['z-ai', 'deepinfra'] } }), STATS)
-    expect(only).toContain('openrouter filter: only z-ai, deepinfra')
+  test('the filter lines: hosts and models; only, none, undetermined', () => {
+    const only = statusText(cfg({ openrouter: OR }, { openrouterFilter: { kind: 'only', slugs: ['z-ai', 'deepinfra'] }, openrouterModels: { kind: 'only', entries: ['amazon', 'meta-llama/x'] } }), STATS)
+    expect(only).toContain('openrouter hosts: only z-ai, deepinfra')
+    expect(only).toContain('openrouter models: only amazon, meta-llama/x')
     const none = statusText(cfg({}), STATS)
-    expect(none).toContain('openrouter filter: none (no provider restriction)')
-    const bad = statusText(cfg({}, { openrouterFilter: { kind: 'undetermined', reason: 'the config file is not read yet' } }), STATS)
-    expect(bad).toContain('openrouter filter: undetermined (the config file is not read yet); openrouter: requests are refused')
+    expect(none).toContain('openrouter hosts: none (no provider restriction)')
+    expect(none).toContain('openrouter models: none (no model restriction)')
+    const bad = statusText(cfg({}, { openrouterFilter: { kind: 'undetermined', reason: 'the config file is not read yet' }, openrouterModels: { kind: 'undetermined', reason: 'config file unreadable' } }), STATS)
+    expect(bad).toContain('openrouter hosts: undetermined (the config file is not read yet); openrouter: requests are refused')
+    expect(bad).toContain('openrouter models: undetermined (config file unreadable); openrouter: requests are refused')
     for (const t of [only, none, bad]) expect(t).not.toContain(OR)
   })
 
