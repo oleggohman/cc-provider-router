@@ -74,20 +74,33 @@ OUT="$(mktemp -d "${TMPDIR:-/tmp}/provider-router-smoke.XXXXXX")"
 # The user's settings are never written. Print mode's /model switches "for
 # this session only" and does not save the model as the default
 # (docs/design-notes.md, "Print mode"). The run only verifies that: `model` in
-# the user's settings.json is read before the first session and after the
-# last, and the run exits 3, printing both values, when they differ.
+# the user's settings.json and the file's checksum are read before the first
+# session and after the last, and the run exits 3, printing both values or
+# checksums, when either differs (so also when another session edits the file
+# meanwhile).
 USER_SETTINGS="$CONFIG_DIR/settings.json"
 # Its JSON value, `absent`, or `unknown` when the file is not a JSON object.
 read_model() {
+  local v
   [ -e "$1" ] || { echo absent; return; }
-  jq -r 'if type == "object" then (if has("model") then .model | tojson else "absent" end) else error("not an object") end' "$1" 2>/dev/null || echo unknown
+  v="$(jq -rs 'if length == 1 and (.[0] | type == "object") then .[0] | (if has("model") then .model | tojson else "absent" end) else error("not one object") end' "$1" 2>/dev/null)" || v=""
+  echo "${v:-unknown}"
 }
+# The whole file's checksum (read only), `absent` without a file.
+file_sum() { if [ -e "$1" ]; then shasum <"$1" | cut -d' ' -f1; else echo absent; fi; }
 MODEL_BEFORE="$(read_model "$USER_SETTINGS")"
+SUM_BEFORE="$(file_sum "$USER_SETTINGS")"
+[ "$MODEL_BEFORE" != unknown ] || echo "warning: $USER_SETTINGS is not a JSON object, so \`model\` cannot be read; only the file's checksum is compared after the run" >&2
 cleanup() {
   [ -n "${SMOKE_KEEP:-}" ] || rm -rf "$OUT"
-  local after; after="$(read_model "$USER_SETTINGS")"
+  local after sum
+  after="$(read_model "$USER_SETTINGS")" sum="$(file_sum "$USER_SETTINGS")"
   if [ "$after" != "$MODEL_BEFORE" ]; then
     echo "!!! \`model\` in $USER_SETTINGS CHANGED during this run: was $MODEL_BEFORE, is now $after. Nothing was written back; set it yourself." >&2
+    exit 3
+  fi
+  if [ "$sum" != "$SUM_BEFORE" ]; then
+    echo "!!! $USER_SETTINGS CHANGED during this run (\`model\` is still $after): checksum was $SUM_BEFORE, is now $sum. This script never writes it; look for what did." >&2
     exit 3
   fi
 }

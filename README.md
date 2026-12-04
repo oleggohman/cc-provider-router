@@ -951,7 +951,8 @@ mock (switch in, routed to routed, out and back, refused) and uses a few small
 `haiku` steps on your subscription. In print mode `/model` switches for that
 session only, so the check, like the smoke tests, never writes your settings:
 it only reads `model` in `~/.claude/settings.json` before and after the run
-and exits with 3, printing both values, if they differ:
+and exits with 3, printing both values, if they differ (also if anything
+else in that file changed meanwhile, by its checksum):
 
 ```bash
 npm run switchcheck          # or scripts/model-switch-check.sh

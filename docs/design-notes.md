@@ -655,8 +655,8 @@ test request for an id it does not know? Answer: yes, the same request.
   `--model haiku`, then the stream turns `/model custom:mock:m`, `say hi`,
   `/providers`, one every 12 s. `/providers` showed `model checks 1` and
   `shadowLeaks 0`; the mock saw one request, with model `m` (the `say hi`
-  turn). The switch printed `Set model to custom:mock:m for this session
-  only`: print mode does not save it as the default (the interactive
+  turn). The switch printed ``Set model to `custom:mock:m` for this
+  session only``: print mode does not save it as the default (the interactive
   session saves it in `~/.claude/settings.json`).
 - The smoke case `switch-plain` (the `switch` case without
   `ANTHROPIC_CUSTOM_MODEL_OPTION`) uses another sequence: it starts on the
@@ -675,8 +675,8 @@ test request for an id it does not know? Answer: yes, the same request.
 - Since print mode does not save the model, both `scripts/smoke.sh` and
   `scripts/model-switch-check.sh` run in print mode and never write the user's
   settings. Each only verifies, read-only, that `model` in
-  `~/.claude/settings.json` is the same after the run as before it, and exits
-  3 with both values when it is not (an engine release that starts saving it
+  `~/.claude/settings.json` and the file's checksum are the same after the
+  run as before it, and exits 3 with both values or checksums when not (an engine release that starts saving it
   in print mode would show up there).
 
 ## Test-kit notes

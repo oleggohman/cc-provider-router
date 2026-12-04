@@ -33,8 +33,9 @@
 # The user's settings are never written. In print mode `/model` switches "for
 # this session only" and does not save the model as the default (an
 # interactive `/model` does). The script only verifies that: it reads `model`
-# in ~/.claude/settings.json before the first session and after the last, and
-# exits 3, printing both values, when they differ. Plugin options go through
+# in ~/.claude/settings.json and the file's checksum before the first session
+# and after the last, and exits 3, printing both values or checksums, when
+# either differs (so also when another session edits the file meanwhile). Plugin options go through
 # --settings.
 #
 # Cost: no provider key is used (the provider is the local mock). The signed-in
@@ -44,7 +45,7 @@
 # Environment: SWITCH_KEEP=1 keeps the temp directory, SWITCH_CASES (subset,
 # default all), SWITCH_LIMIT (seconds per session, default 300). Needs claude,
 # jq, python3, curl and timeout (gtimeout on macOS without GNU coreutils).
-# Exit 1 on any failed assertion, 3 when `model` changed.
+# Exit 1 on any failed assertion, 3 when `model` or the settings file changed.
 
 set -uo pipefail
 
@@ -70,17 +71,28 @@ MOCK_PID=""
 # `model` in the user's settings, read only: its JSON value, `absent`, or
 # `unknown` when the file is not a JSON object.
 read_model() {
+  local v
   [ -e "$1" ] || { echo absent; return; }
-  jq -r 'if type == "object" then (if has("model") then .model | tojson else "absent" end) else error("not an object") end' "$1" 2>/dev/null || echo unknown
+  v="$(jq -rs 'if length == 1 and (.[0] | type == "object") then .[0] | (if has("model") then .model | tojson else "absent" end) else error("not one object") end' "$1" 2>/dev/null)" || v=""
+  echo "${v:-unknown}"
 }
+# The whole file's checksum (read only), `absent` without a file.
+file_sum() { if [ -e "$1" ]; then shasum <"$1" | cut -d' ' -f1; else echo absent; fi; }
 MODEL_BEFORE="$(read_model "$SETTINGS_FILE")"
+SUM_BEFORE="$(file_sum "$SETTINGS_FILE")"
+[ "$MODEL_BEFORE" != unknown ] || echo "warning: $SETTINGS_FILE is not a JSON object, so \`model\` cannot be read; only the file's checksum is compared after the run" >&2
 cleanup() {
   [ -n "$MOCK_PID" ] && { kill "$MOCK_PID" 2>/dev/null; wait "$MOCK_PID" 2>/dev/null; }
   pkill -f "$WORK/" 2>/dev/null
   [ -n "${SWITCH_KEEP:-}" ] || rm -rf "$WORK"
-  local after; after="$(read_model "$SETTINGS_FILE")"
+  local after sum
+  after="$(read_model "$SETTINGS_FILE")" sum="$(file_sum "$SETTINGS_FILE")"
   if [ "$after" != "$MODEL_BEFORE" ]; then
     echo "!!! \`model\` in $SETTINGS_FILE CHANGED during this run: was $MODEL_BEFORE, is now $after. Nothing was written back; set it yourself." >&2
+    exit 3
+  fi
+  if [ "$sum" != "$SUM_BEFORE" ]; then
+    echo "!!! $SETTINGS_FILE CHANGED during this run (\`model\` is still $after): checksum was $SUM_BEFORE, is now $sum. This script never writes it; look for what did." >&2
     exit 3
   fi
 }
@@ -119,22 +131,25 @@ run_case() {
   local before; before="$(wc -l <"$MOCK_LOG")"
   local raw="$dir/out.raw"
   : >"$raw"
+  rm -f "$dir/exit"
+  # The feeder stops as soon as claude is gone: its exit file is there, or a
+  # turn can no longer be written.
   (cd "$dir/cwd" && {
     local t limit marks i
     for t in "$@" /providers; do
+      [ ! -e "$dir/exit" ] || break
       marks="$(turn_marks "$raw")"
-      user_turn "$t"
+      user_turn "$t" || break
       limit="$STEP_WAIT"; case "$t" in /*) limit="$SLASH_WAIT" ;; esac
       i=0
-      while [ "$i" -lt "$limit" ] && [ "$(turn_marks "$raw")" -le "$marks" ]; do sleep 1; i=$((i + 1)); done
+      while [ "$i" -lt "$limit" ] && [ ! -e "$dir/exit" ] && [ "$(turn_marks "$raw")" -le "$marks" ]; do sleep 1; i=$((i + 1)); done
       sleep 1
     done
     i=0
-    while [ "$i" -lt "$SLASH_WAIT" ] && ! grep -q 'shadowLeaks' "$raw"; do sleep 1; i=$((i + 1)); done
-  } | "$TIMEOUT_BIN" "$LIMIT" claude -p --plugin-dir "$ROOT" --plugin-dir "$OBSERVER_DIR" --settings "$dir/settings.json" \
+    while [ "$i" -lt "$SLASH_WAIT" ] && [ ! -e "$dir/exit" ] && ! grep -q 'shadowLeaks' "$raw"; do sleep 1; i=$((i + 1)); done
+  } | { "$TIMEOUT_BIN" "$LIMIT" claude -p --plugin-dir "$ROOT" --plugin-dir "$OBSERVER_DIR" --settings "$dir/settings.json" \
     --setting-sources project,local --strict-mcp-config --model "$model" \
-    --input-format stream-json --output-format stream-json --verbose --debug-file "$dir/debug.log" >"$raw" 2>"$dir/err.txt")
-  echo $? >"$dir/exit"
+    --input-format stream-json --output-format stream-json --verbose --debug-file "$dir/debug.log" >"$raw" 2>"$dir/err.txt"; echo $? >"$dir/exit"; })
   grep '^{' "$raw" >"$dir/out.jsonl" || true
   tail -n +"$((before + 1))" "$MOCK_LOG" >"$dir/mock.jsonl"
   [ -f "$dir/observer.jsonl" ] || : >"$dir/observer.jsonl"
@@ -210,8 +225,9 @@ case_switch_out_and_back() {
   first="$(jq -r 'select(.path) | .n_messages' "$dir/mock.jsonl" | head -1)"
   last="$(jq -r 'select(.path) | .n_messages' "$dir/mock.jsonl" | tail -1)"
   # The first call holds a system message and the prompt; the last one also
-  # the earlier turns, rebuilt from the session history.
-  [ -n "$last" ] && [ "$last" -ge 4 ] && [ "$last" -gt "${first:-0}" ] && note "the last mock request carries the earlier turns ($first -> $last messages)" || bad "the last mock request lacks the earlier turns ($first -> $last messages)"
+  # the earlier turns, rebuilt from the session history: the first exchange
+  # and the haiku one, so at least four messages more.
+  [ -n "$first" ] && [ -n "$last" ] && [ "$last" -ge "$((first + 4))" ] && note "the last mock request carries the earlier turns ($first -> $last messages)" || bad "the last mock request lacks the earlier turns ($first -> $last messages)"
   # The haiku step: an assistant message of a haiku model with the answer.
   local haiku; haiku="$(jq -r 'select(.type=="assistant" and ((.message.model // "") | test("haiku"))) | .message.content[]? | select(.type=="text") | .text' "$dir/out.jsonl" 2>/dev/null | tr '\n' ' ')"
   case "$haiku" in *HAIKU-OK*) note "a haiku step answered HAIKU-OK" ;; *) bad "no haiku step answered HAIKU-OK (haiku text: '${haiku:0:120}')" ;; esac
