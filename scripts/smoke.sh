@@ -19,7 +19,7 @@
 #   default z-ai), SMOKE_CUSTOM_NAME (default smoke), SMOKE_CUSTOM_MODEL (required with the URL),
 #   SMOKE_MAIN_MODEL (main-on-subscription model for the subagent cases and
 #   the switch case's middle turn; default: your default model, `haiku` for
-#   switch), SMOKE_CASES (space-separated subset of: main turns switch sub
+#   switch), SMOKE_CASES (space-separated subset of: main turns switch switch-plain sub
 #   parallel background errors; default all), SMOKE_ONLY (space-separated
 #   provider labels to run, e.g. "zai openrouter custom"), SMOKE_TIMEOUT (seconds per
 #   session, default 600), SMOKE_KEEP=1 keeps the output dir.
@@ -62,14 +62,40 @@ OPENROUTER_PROVIDERS="${SMOKE_OPENROUTER_PROVIDERS:-z-ai}"
 CUSTOM_NAME="${SMOKE_CUSTOM_NAME:-smoke}"
 CUSTOM_URL="${SMOKE_CUSTOM_URL:-}"
 CUSTOM_MODEL="${SMOKE_CUSTOM_MODEL:-}"
-CASES="${SMOKE_CASES:-main turns switch sub parallel background errors}"
+CASES="${SMOKE_CASES:-main turns switch switch-plain sub parallel background errors}"
 TIMEOUT="${SMOKE_TIMEOUT:-600}"
 POLL=2              # seconds between checks of a session's output
 SLASH_WAIT=30       # seconds a slash command may take to answer
 PROVIDERS_WAIT=120  # seconds /providers may take to answer
 
 OUT="$(mktemp -d "${TMPDIR:-/tmp}/provider-router-smoke.XXXXXX")"
-[ -n "${SMOKE_KEEP:-}" ] || trap 'rm -rf "$OUT"' EXIT
+
+# A successful /model saves the new model as the default in the user's
+# settings.json (`model`). Save it once and put it back when the run ends
+# (also on failure; an absent key stays absent, no other key is touched).
+USER_SETTINGS="$CONFIG_DIR/settings.json"
+SAVED_HAS=0 SAVED_MODEL=""
+if [ -f "$USER_SETTINGS" ]; then
+  jq -e 'has("model")' "$USER_SETTINGS" >/dev/null 2>&1 && SAVED_HAS=1
+  SAVED_MODEL="$(jq -r 'if has("model") then .model else "" end' "$USER_SETTINGS" 2>/dev/null)"
+fi
+restore_model() {
+  [ -f "$USER_SETTINGS" ] || return 0
+  local has=0 cur=""
+  jq -e 'has("model")' "$USER_SETTINGS" >/dev/null 2>&1 && has=1
+  cur="$(jq -r 'if has("model") then .model else "" end' "$USER_SETTINGS" 2>/dev/null)"
+  [ "$has" = "$SAVED_HAS" ] && [ "$cur" = "$SAVED_MODEL" ] && return 0
+  local tmp="$OUT/settings-restore.json"
+  if [ "$SAVED_HAS" = 1 ]; then jq --arg m "$SAVED_MODEL" '.model = $m' "$USER_SETTINGS" >"$tmp"
+  else jq 'del(.model)' "$USER_SETTINGS" >"$tmp"; fi
+  # cat keeps the file's inode and mode.
+  [ -s "$tmp" ] && cat "$tmp" >"$USER_SETTINGS"
+}
+cleanup() {
+  restore_model
+  [ -n "${SMOKE_KEEP:-}" ] || rm -rf "$OUT"
+}
+trap cleanup EXIT
 
 PASS=0 FAIL=0 SKIP=0
 pass() { PASS=$((PASS + 1)); echo "PASS  $1"; }
@@ -302,6 +328,31 @@ for c in $CASES; do
         -- --model "$2"
       unset ANTHROPIC_CUSTOM_MODEL_OPTION
       check switch "$2" 1 "$SUBSCRIPTION_USAGE" "SMOKE_SW1_$u" "SMOKE_SW2_$u" "SMOKE_SW3_$u"
+      ;;
+    switch-plain)
+      # The switch case without ANTHROPIC_CUSTOM_MODEL_OPTION: a plain
+      # `/model <routed id>`, which Claude Code checks with its own 1-token
+      # test request when it does not know the id (the router answers it
+      # locally). Asserted from the transcript, not screen text: the step
+      # that ran SMOKE_SW3 is a router-minted msg_pr_* step, so the switch
+      # back to the routed id took effect. Whether print mode sends the check
+      # at all is recorded in docs/design-notes.md.
+      set -- ${PROVIDERS[0]}
+      u="$(upper "$1")"
+      unset ANTHROPIC_CUSTOM_MODEL_OPTION
+      session switch-plain "" \
+        "Use the Bash tool to run \`echo SMOKE_SW1_$u\` and reply with only its output." \
+        "/model ${SMOKE_MAIN_MODEL:-haiku}" \
+        "Use the Bash tool to run \`echo SMOKE_SW2_$u\` and reply with only its output." \
+        "/model $2" \
+        "Use the Bash tool to run \`echo SMOKE_SW3_$u\` and reply with only its output." \
+        -- --model "$2"
+      check switch-plain "$2" 1 "$SUBSCRIPTION_USAGE" "SMOKE_SW1_$u" "SMOKE_SW2_$u" "SMOKE_SW3_$u"
+      sw3="$(jq -r --arg m "SMOKE_SW3_$u" 'select(.type=="assistant") | select(any(.message.content[]?; .type=="tool_use" and ((.input.command // "") | contains($m)))) | .message.id' "$OUT/switch-plain.jsonl" | head -1)"
+      case "$sw3" in
+        msg_pr_*) pass "switch-plain-routed-after-switch" ;;
+        *) fail "switch-plain-routed-after-switch" "the step that ran SMOKE_SW3_$u has id '${sw3:-none}', not a msg_pr_* step" ;;
+      esac
       ;;
     errors)
       # Errors answered locally, at no cost: an unknown custom endpoint.

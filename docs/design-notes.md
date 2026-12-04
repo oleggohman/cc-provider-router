@@ -570,6 +570,22 @@ Consequence: picker rows stay in the user's settings; the README gives a
 through `$.fs.write` was not considered: it edits the user's own file
 behind their back. Re-run the probe after a release that adds a picker API.
 
+## `/model` test request in print mode (Claude Code 2.1.334, 2026-12-04)
+
+Question: does `claude -p --input-format stream-json` send `/model`'s 1-token
+test request for an id it does not know? Answer: yes, the same request.
+
+- Probe: the router and the observer, the local mock as `custom:mock:m`,
+  `--model haiku`, then the stream turns `/model custom:mock:m`, `say hi`,
+  `/providers`, one every 12 s. `/providers` showed `model checks 1` and
+  `shadowLeaks 0`; the mock saw one request, with model `m` (the `say hi`
+  turn). The switch printed `Set model to custom:mock:m for this session
+  only`: print mode does not save it as the default (the interactive
+  session saves it in `~/.claude/settings.json`).
+- So the smoke case `switch-plain` (the `switch` case without
+  `ANTHROPIC_CUSTOM_MODEL_OPTION`) does cover the check, and
+  `scripts/model-switch-check.sh` covers the interactive session.
+
 ## Test-kit notes
 
 See "Test-kit quirks" in `CLAUDE.md`.

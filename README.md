@@ -902,7 +902,7 @@ Needs `claude`, `jq` and `timeout` (on macOS `brew install coreutils` gives
 
 | Variable | Meaning |
 |---|---|
-| `SMOKE_CASES` | any of `main turns switch sub parallel background errors` (default all) |
+| `SMOKE_CASES` | any of `main turns switch switch-plain sub parallel background errors` (default all) |
 | `SMOKE_ONLY` | provider labels: `anthropic zai openai xai openrouter custom` |
 | `SMOKE_ANTHROPIC_MODEL` | default `claude-haiku-5-5` |
 | `SMOKE_ZAI_MODEL` | default `glm-5.3` |
