@@ -55,7 +55,7 @@ are in `README.md`; the engine behaviour the design depends on is in
   literal names) and the plugin's own file
   `${CLAUDE_CONFIG_DIR or HOME/.claude}/provider-router.json`
   (`customEndpoints`, `contextWindows`, `autoModeClassifier`,
-  `openrouterProviders`; key fields there are ignored with a warning). A `/config` change reloads the module; no live
+  `openrouterProviders`, `openrouterModels`; key fields there are ignored with a warning). A `/config` change reloads the module; no live
   `$.config` reads. The file does not reload it: `hooks/config.ts`
   (`reloadFileIfChanged`, `refreshWithin`) re-checks its `mtimeMs` only at a
   routed step's start, at `/providers` and, bounded at 1 s, for a request
@@ -67,14 +67,21 @@ are in `README.md`; the engine behaviour the design depends on is in
   runs `freshState`. Merge rules in the `config.ts` header: a non-empty list
   option wins, else the file's; the classifier is on only when no source says
   otherwise (a bad, unreadable or unchecked file is off). **The
-  `openrouterProviders` filter fails closed** (`openrouterFilterOf`, header of
+  `openrouterProviders` (hosts) filter fails closed** (`openrouterFilterOf`, header of
   `config.ts`): an unreadable, bad or never-read file (an earlier good
   version does not count), or a step whose file check timed out
   (`withFileUnchecked`), makes the filter `undetermined` even when no filter is set,
   and `openrouter:` requests are refused before anything is sent; a field that
   is not a list or has no valid entry is `undetermined` too. Only an absent
   field, `[]` or a missing file (a stat that failed with ENOENT, never
-  another stat failure, which is `error`) means no filter. Any change there needs a
+  another stat failure, which is `error`) means no filter. **`openrouterModels`
+  (makers or exact ids, `openrouterModelsOf`, `modelAllowed`) fails closed the
+  same way**, with `withFileUnchecked` applied per filter; a model outside it
+  or an undetermined filter is refused in `answer.ts` before anything is sent,
+  and `/providers models` fetches nothing. Settings strings are split by
+  `splitList` (filters: commas and whitespace; `contextWindows`: commas and
+  newlines; `customEndpoints`: newlines and a comma before `name=`); a settings
+  string for those two lists counts and wins over the file. Any change there needs a
   test asserting zero network calls. Never call
   `$.session.authorize()` or set `init.auth`: routed calls bill the
   configured key, never the subscription.

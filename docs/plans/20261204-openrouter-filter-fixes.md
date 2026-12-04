@@ -231,9 +231,9 @@ Fix: split multi-value strings everywhere; list real ids; add a separate
 - [x] results: 823 unit pass, curl-integration pass, tsc 0, validate pass, automode 4/4; live list 6 of 282 (models: amazon), host warning + upgrade line for `amazon`, providers fetch without auth header, key never in output; smoke 7/8 then switch re-run PASS (first switch failure: the model skipped the tool call on step 1, same request the main case passed); live -p: z-ai/glm-5.4 refused locally, amazon/ergo-1.0 and the v0.5.0 listed id answered
 
 ### Task 8: [Final] Update documentation
-- [ ] README: OpenRouter section (hosts vs models, multi-value, listed ids), `/providers config` fields; upgrade notes (stale settings strings now count, host filter no longer narrows the list); exact entries do not match `:free`-style variants; `openrouter/auto` allowed only with author `openrouter`; 1M non-Anthropic models need a `contextWindows` entry for the router's window
-- [ ] CLAUDE.md config paragraph: `openrouterModels` fails closed like the host filter
-- [ ] move this plan to `docs/plans/completed/`
+- [x] README: OpenRouter section (hosts vs models, multi-value, listed ids), `/providers config` fields; upgrade notes (stale settings strings now count, host filter no longer narrows the list); exact entries do not match `:free`-style variants; `openrouter/auto` allowed only with author `openrouter`; 1M non-Anthropic models need a `contextWindows` entry for the router's window
+- [x] CLAUDE.md config paragraph: `openrouterModels` fails closed like the host filter
+- [x] move this plan to `docs/plans/completed/` (done by orchestrator)
 
 ## Post-Completion
 - Release v0.6.0 (tag, GitHub release), marketplace bump, Notion page.

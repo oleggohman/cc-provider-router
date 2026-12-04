@@ -114,13 +114,14 @@ opens every option of the plugin (`/config` shows the same options):
 | Z.ai API key (`zaiApiKey`) | key for `zai:` models |
 | xAI API key (`xaiApiKey`) | key for `xai:` models (Grok) |
 | OpenRouter API key (`openrouterApiKey`) | key for `openrouter:` models |
-| OpenRouter hosting providers (`openrouterProviders`) | provider slugs OpenRouter may use, see [OpenRouter](#openrouter) |
+| OpenRouter hosting providers (`openrouterProviders`) | hosting companies OpenRouter may use, see [OpenRouter](#openrouter) |
+| OpenRouter models (`openrouterModels`) | model makers or exact ids that are listed and allowed, see [OpenRouter](#openrouter) |
 | Custom endpoints (`customEndpoints`) | `name=url` entries, see [Custom endpoints](#custom-endpoints) |
 | Context windows (`contextWindows`) | `model=tokens` entries, see [Context windows](#context-windows) |
 | Auto mode classifier (`autoModeClassifier`) | on by default, see [Auto mode](#auto-mode) |
 
 Keys entered here are kept in Claude Code's secure storage. The last three
-fields (and `openrouterProviders`) can also live in the [config file](#config-file); a list set here
+fields (and `openrouterProviders`, `openrouterModels`) can also live in the [config file](#config-file); a list set here
 (not empty) wins over the file's. A change applies at once: it reloads the
 plugin, and a routed conversation carries on (see
 [Conversation history](#limits)). If a field is missing, the session still
@@ -159,7 +160,8 @@ when `CLAUDE_CONFIG_DIR` is set):
   "customEndpoints": ["litellm=http://localhost:4000/v1", "zaioa=https://api.z.ai/api/paas/v4"],
   "contextWindows": ["custom:litellm:my-model=128000"],
   "autoModeClassifier": true,
-  "openrouterProviders": ["z-ai"]
+  "openrouterProviders": ["amazon-bedrock"],
+  "openrouterModels": ["amazon"]
 }
 ```
 
@@ -172,8 +174,8 @@ combine:
 
 | Option | Used value |
 |---|---|
-| `customEndpoints`, `contextWindows` | the settings list when it is not empty, else the file's |
-| `openrouterProviders` | the settings list when it is not empty, else the file's; a list with no valid entry does not fall back, it refuses `openrouter:` requests (fails closed, see [OpenRouter](#openrouter)) |
+| `customEndpoints`, `contextWindows` | the settings list or string when it is not empty, else the file's; when both hold entries, the settings win and a warning says the file's are ignored |
+| `openrouterProviders`, `openrouterModels` | the settings list when it is not empty, else the file's; a list with no valid entry does not fall back, it refuses `openrouter:` requests (fails closed, see [OpenRouter](#openrouter)) |
 | `autoModeClassifier` | on only when no source says otherwise: `false` (or an invalid value) in the settings or the file turns it off, and so does a file that cannot be read or is not valid JSON |
 
 The file is re-read when it changes, without a restart or reload: the router
@@ -196,56 +198,66 @@ Chat Completions.
 
 OpenRouter is unit-tested only until a live smoke run has been done.
 
-**Host filter.** OpenRouter may send a request to any host that serves the
-model. `openrouterProviders` limits it to the hosts you list; the router sends
-them as `provider.only`. Set it in the settings screen or in the
-[config file](#config-file):
+Two filters, set in the settings screen or in the [config file](#config-file):
 
 ```json
-{ "openrouterProviders": ["z-ai"] }
+{ "openrouterProviders": ["amazon-bedrock"], "openrouterModels": ["amazon"] }
 ```
 
-- Slugs are the provider names on the model pages of OpenRouter, for example
-  `z-ai`, `openai`, `anthropic`. Copy them from there. A slug may have a
-  quantization part, such as `deepinfra/fp8`.
-- `zai` is accepted as an alias for `z-ai`. Entries are trimmed, lowercased
-  and deduplicated; an entry that is not a slug (letters, digits, `.`, `_`,
-  `-`, `/`, at most 64 characters) is skipped with a warning. So is an entry
-  equal to one of your configured keys: a key pasted here by mistake is never
-  sent or shown.
-- No filter (field absent, or `[]`): any host.
-- **The filter fails closed.** If a filter is set but cannot be determined,
+- `openrouterProviders` = **hosts**: the hosting companies OpenRouter may send
+  a request to (`amazon-bedrock`, `z-ai`, `deepinfra/fp8`). The router sends
+  them as `provider.only`. It does not change `/providers models`.
+- `openrouterModels` = **models**: model makers (`amazon`, `z-ai`) or exact
+  ids (`amazon/ergo-1.0`). It narrows `/providers models` and is enforced on
+  every request: a model outside it is refused before anything is sent
+  (`openrouter model <id> is not in openrouterModels; request refused`).
+- A maker and its hosts differ. Amazon's models are hosted under
+  `amazon-bedrock` or `amazon-nova`; `amazon` is not a host. For Amazon models
+  set `openrouterProviders: amazon-bedrock` (or `amazon-nova`) and
+  `openrouterModels: amazon`.
+- An author entry (`amazon`) allows all that maker's models. An entry with a
+  `/` allows exactly that id: `amazon/ergo-1.0` does not match
+  `amazon/ergo-1.0:free` or other `:free`-style variants; list those
+  by their own id. `openrouter/auto` is allowed only with the maker
+  `openrouter`.
+- Several values, in `/plugin config` and in the file: `a, b` or `a b` (commas
+  or spaces) are split into entries. In the file a list item may hold them
+  too.
+- Entries are trimmed, lowercased and deduplicated. Host slugs are letters,
+  digits, `.`, `_`, `-`, `/`, at most 64 characters; `zai` is an alias for
+  `z-ai`. A model entry is a maker or `maker/id` (an id may hold `:`). An
+  invalid entry is skipped with a warning. So is an entry equal to one of your
+  configured keys: a key pasted here by mistake is never sent or shown.
+- No filter (field absent, or `[]`): any host, any model.
+- **Both filters fail closed.** If a filter is set but cannot be determined,
   every `openrouter:` request is refused and nothing is sent. That covers a
-  settings value that is not a list or has no valid entry, a file field that is not a list or has no
-  valid entry, and a config file that is bad or unreadable. It also covers
-  the case where no filter is set at all while the config file has not been
-  read yet or is broken, because the file might hold a filter. An earlier
-  good version of a broken file does not count for the filter (unlike the
-  other lists, which keep their last good values). The same goes for a step
-  whose check of the file did not finish within 1 s (`config file check timed
-  out`): the filter read earlier is not trusted. The refusal reads
+  settings value that is not a list or has no valid entry, a file field that
+  is not a list or has no valid entry, and a config file that is bad or
+  unreadable. It also covers the case where no filter is set at all while the
+  config file has not been read yet or is broken, because the file might hold
+  a filter. An earlier good version of a broken file does not count (unlike
+  the other lists, which keep their last good values). The same goes for a
+  step whose check of the file did not finish within 1 s (`config file check
+  timed out`): the filter read earlier is not trusted. The refusals read
   `openrouter filter undetermined: <reason>; requests are refused until it is
-  resolved`. Fix the file (no restart needed) and the next request goes
-  through.
+  resolved` and `openrouter models filter undetermined: <reason>; requests are
+  refused until it is resolved`. Fix the file (no restart needed) and the next
+  request goes through.
 - **A missing file means no filter.** Deleting the config file removes the
-  filter it held: `openrouter:` requests then go to any host, unless the
-  settings list sets a filter. Missing means the file is not there; a file
+  filters it held: `openrouter:` requests then go to any host and any model,
+  unless the settings set one. Missing means the file is not there; a file
   that cannot be checked (a permission or I/O error) counts as unreadable.
-- `/providers` shows the filter in effect, see
+- **Listed ids.** `/providers models` shows OpenRouter's real ids, for
+  example `openrouter:amazon/ergo-1.0`. The old v0.5.0 ids
+  (`openrouter:anthropic/amazon/ergo-1.0[1m]`) still work: the router turns
+  them into the real id before the allow check and the send. Anthropic's own
+  ids (`anthropic/claude-*`) are unchanged.
+- **1M models.** A non-Anthropic 1M-window model needs a `contextWindows`
+  entry (`openrouter:<id>=1000000`), or the router counts its family's
+  window; see [Context windows](#context-windows).
+- `/providers` shows both filters, see
   [The `/providers` command](#the-providers-command).
-- **`/providers models` lists by author.** With a filter set, the OpenRouter
-  list shows only the models whose author matches a slug. OpenRouter lists
-  every id with a leading `anthropic/`; the author is the part after it
-  (`anthropic/amazon/nova-pro-v1` is by `amazon`). A slug's quantization part
-  (`deepinfra/fp8`) is ignored for this. The header reads
-  `openrouter: N of M models by author (only amazon)`. With an undetermined
-  filter nothing is fetched: `openrouter: not listed (filter undetermined:
-  <reason>)`.
-- **Author is not host.** Requests still use `provider.only`, which names
-  hosting providers. A model's author and its hosts can differ: Amazon's
-  models may be hosted under `amazon-bedrock`, so `amazon` lists them but may
-  not match a host. Check the host name on the model's page.
-- Edit the field with [`/providers config`](#providers-config).
+- Edit the fields with [`/providers config`](#providers-config).
 
 **Thinking and effort.** `anthropic/*` models via OpenRouter run with thinking
 disabled and no effort (they may reason by default otherwise). For any other
@@ -530,8 +542,19 @@ id anywhere); anything else is refused, and auto mode fails closed.
 /providers config unset <field>         remove a field from the config file
 ```
 
-With `openrouterProviders` set, `/providers models` lists only the OpenRouter
-models whose author matches a slug (see [OpenRouter](#openrouter)).
+With `openrouterModels` set, `/providers models` lists only the OpenRouter
+models it allows; the header reads
+`openrouter: N of M models (models: amazon)`. `openrouterProviders` does not
+narrow the list: with only a host filter set, the output ends with
+`openrouter: the host filter (openrouterProviders) no longer narrows this list;
+use openrouterModels to list fewer models`. A host slug whose base is not an
+OpenRouter host (`amazon`) gets
+`openrouter: warning: not an OpenRouter host: amazon (hosts look like
+amazon-bedrock, amazon-nova)`; the host list is fetched from OpenRouter
+without your key, and no warning is shown if that fails. With an undetermined
+filter nothing is fetched: `openrouter: not listed (filter undetermined:
+<reason>)` or `openrouter: not listed (models filter undetermined: <reason>)`
+(see [OpenRouter](#openrouter)).
 
 `/providers` shows, for each provider, whether a key is set, plus:
 
@@ -540,9 +563,12 @@ models whose author matches a slug (see [OpenRouter](#openrouter)).
   `(missing)`, `(not read yet)` or `(error: ...)`;
 - the transport in use (`transport: curl`, or `transport: fetch (30 s limit)`
   when `curl` cannot be started);
-- the OpenRouter filter, one line: `openrouter filter: only z-ai, openai`,
-  `openrouter filter: none (no provider restriction)` or
-  `openrouter filter: undetermined (<reason>); openrouter: requests are refused`;
+- the two OpenRouter filters, one line each: `openrouter hosts: only
+  amazon-bedrock`, `openrouter hosts: none (no provider restriction)` or
+  `openrouter hosts: undetermined (<reason>); openrouter: requests are refused`;
+  and `openrouter models: only amazon`, `openrouter models: none (no model
+  restriction)` or `openrouter models: undetermined (<reason>); openrouter:
+  requests are refused`;
 - the `autoModeClassifier` setting and how many classifier requests were
   passed and refused;
 - the safety counters `shadow: shadowLeaks N, shadowRefused M`.
@@ -552,8 +578,8 @@ models whose author matches a slug (see [OpenRouter](#openrouter)).
 
 ### `/providers config`
 
-`/providers config` shows `openrouterProviders`, `customEndpoints`,
-`contextWindows` and `autoModeClassifier` as the router uses them, each with
+`/providers config` shows `openrouterProviders`, `openrouterModels`,
+`customEndpoints`, `contextWindows` and `autoModeClassifier` as the router uses them, each with
 its source (`settings`, `file` or `default`) and how many entries were skipped.
 No key is shown.
 
@@ -566,16 +592,18 @@ value is kept.
 
 | Field | `set` value |
 |---|---|
-| `openrouterProviders` | slugs separated by commas or spaces |
+| `openrouterProviders` | host slugs separated by commas or spaces |
+| `openrouterModels` | makers or exact ids separated by commas or spaces |
 | `customEndpoints` | comma-separated `name=url` |
 | `contextWindows` | comma-separated `model=tokens` |
 | `autoModeClassifier` | `true` or `false` |
 
 ```
-/providers config set openrouterProviders amazon
+/providers config set openrouterProviders amazon-bedrock
+/providers config set openrouterModels amazon
 /providers config set contextWindows openai:gpt-5=400000
 /providers config set autoModeClassifier false
-/providers config unset openrouterProviders
+/providers config unset openrouterModels
 ```
 
 The value is checked with the same rules as the file load. One bad entry
@@ -589,17 +617,29 @@ refuses the whole value, and nothing is written. The router also refuses:
   a key (`sk-...`, `Bearer ...`);
 - a `customEndpoints` URL with a query string or a fragment;
 - a `contextWindows` entry with a space in it: separate entries with commas;
-- an empty `openrouterProviders`: use `unset` for no filter.
+- an empty `openrouterProviders` or `openrouterModels`: use `unset` for no filter.
 
 A refusal does not quote the value. After a write, the reply shows the new
 merged view; if the file could not be re-checked within 1 s, the reply says
 the values may be the old ones. A non-empty settings list still wins over the file for
-`openrouterProviders`, `customEndpoints` and `contextWindows`, and the reply
+`openrouterProviders`, `openrouterModels`, `customEndpoints` and `contextWindows`, and the reply
 notes it. The classifier is on only when no source says otherwise, so a
 `false` in the settings keeps it off whatever the file says.
 
 If a write is cut short, the file may be incomplete. A bad file fails closed:
 `openrouter:` requests are refused and the classifier is off until you fix it.
+
+### Upgrading from 0.5.0
+
+- A settings string for `customEndpoints` or `contextWindows` (what
+  `/plugin config` stores) is now split into entries and counts. An old value
+  left there now wins over the config file's; a warning names both when the
+  file holds the field too. Clear the setting if the file should decide.
+- `openrouterProviders` no longer narrows `/providers models`; it is a host
+  filter only. Use `openrouterModels` to list fewer models.
+- `amazon` is not a host. Replace `openrouterProviders: amazon` with
+  `amazon-bedrock` or `amazon-nova`, and add `openrouterModels: amazon`.
+  `/providers models` warns about a slug that is not a host.
 
 ## Limits
 
