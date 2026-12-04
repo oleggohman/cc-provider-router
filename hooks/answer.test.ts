@@ -429,6 +429,38 @@ describe('providerSend: openrouter', () => {
     expect(body.output_config).toEqual({ effort: 'high' })
   })
 
+  test('v0.5.0 listed id anthropic/amazon/ergo-1.0[1m] is sent as amazon/ergo-1.0, allow check and effort use it', async () => {
+    const p = provider([{ status: 200, text: textReply('X') }])
+    const route = { provider: 'openrouter', model: 'anthropic/amazon/ergo-1.0[1m]' } as const
+    const t = providerSend(route, cfg({ openrouter: ORK }, { openrouterModels: { kind: 'only', entries: ['amazon/ergo-1.0'] } }), 'high', p.fetch)
+    expect(t.ok).toBe(true)
+    if (!t.ok) return
+    await t.send({ ...REQ, model: route.model })
+    const body = JSON.parse(p.calls[0]!.init.body)
+    expect(body.model).toBe('amazon/ergo-1.0')
+    expect(body.thinking).toBeUndefined()
+    expect(body.output_config).toEqual({ effort: 'high' })
+  })
+
+  test('v0.5.0 listed id outside openrouterModels is refused with zero network calls', () => {
+    const p = provider([{ status: 200, text: textReply('X') }])
+    const t = providerSend({ provider: 'openrouter', model: 'anthropic/amazon/ergo-1.0[1m]' }, cfg({ openrouter: ORK }, { openrouterModels: { kind: 'only', entries: ['z-ai'] } }), 'high', p.fetch)
+    expect(t.ok).toBe(false)
+    expect(p.calls.length).toBe(0)
+  })
+
+  test('anthropic/claude-haiku-5.5[1m] is sent unchanged, thinking disabled', async () => {
+    const p = provider([{ status: 200, text: textReply('X') }])
+    const route = { provider: 'openrouter', model: 'anthropic/claude-haiku-5.5[1m]' } as const
+    const t = providerSend(route, cfg({ openrouter: ORK }), 'high', p.fetch)
+    expect(t.ok).toBe(true)
+    if (!t.ok) return
+    await t.send({ ...REQ, model: route.model })
+    const body = JSON.parse(p.calls[0]!.init.body)
+    expect(body.model).toBe('anthropic/claude-haiku-5.5[1m]')
+    expect(body.thinking).toEqual({ type: 'disabled' })
+  })
+
   test('filter none: no provider field', async () => {
     const p = provider([{ status: 200, text: textReply('X') }])
     const t = providerSend(OR, cfg({ openrouter: ORK }), 'high', p.fetch)

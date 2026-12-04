@@ -84,6 +84,18 @@ export function openrouterFields(model: string, only: readonly string[], effort?
   return out
 }
 
+// The id as OpenRouter names it. The Anthropic-format list wraps a
+// non-Anthropic model (`anthropic/amazon/ergo-1.0[1m]`): when the `anthropic/`
+// prefix is followed by another `/`, both the prefix and a trailing `[1m]` are
+// dropped. Anthropic's own ids (`anthropic/claude-*[1m]`) stay as listed, since
+// `[1m]` may select the 1M variant there.
+export function openrouterListId(id: string): string {
+  if (!id.toLowerCase().startsWith('anthropic/')) return id
+  const rest = id.slice('anthropic/'.length)
+  if (!rest.includes('/')) return id
+  return rest.endsWith('[1m]') ? rest.slice(0, -'[1m]'.length) : rest
+}
+
 // `secrets`: every configured key, redacted from error text. `effort`: the
 // step's effort, sent only on a row with `effort: true`. `extra`: body fields
 // merged last (see `openrouterFields`).

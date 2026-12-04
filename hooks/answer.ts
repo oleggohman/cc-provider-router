@@ -32,7 +32,7 @@ import { withContextHint } from './context.ts'
 import { localError, type ErrorReply } from './errors.ts'
 import { maxOutputTokens } from './limits.ts'
 import type { LoopEntry } from './loop-store.ts'
-import { ANTHROPIC_ROWS, complete as anthropicComplete, openrouterFields } from './providers/anthropic.ts'
+import { ANTHROPIC_ROWS, complete as anthropicComplete, openrouterFields, openrouterListId } from './providers/anthropic.ts'
 import { complete as openaiComplete, targetFor } from './providers/openai.ts'
 import { buildRequest, type ProviderRequest } from './request.ts'
 import { routeLabel, type Route } from './route.ts'
@@ -134,9 +134,12 @@ export function providerSend(route: Route, cfg: Config, effort: string | number 
     // The model allow-list fails closed too: undetermined, or a model outside it, sends nothing.
     const models = cfg.openrouterModels
     if (models.kind === 'undetermined') return { ok: false, message: `openrouter models filter undetermined: ${models.reason}; requests are refused until it is resolved` }
-    if (!modelAllowed(models, route.model)) return { ok: false, message: `openrouter model ${route.model} is not in openrouterModels; request refused` }
-    const extra = openrouterFields(route.model, filter.kind === 'only' ? filter.slugs : [], effort)
-    return { ok: true, baseUrl: row.baseUrl, send: request => anthropicComplete(fetch, request, row, apiKey, secrets, undefined, extra) }
+    // A v0.5.0 listed id (`anthropic/amazon/ergo-1.0[1m]`) is normalized once, here: the allow
+    // check, the fields and the body's model use the id OpenRouter knows.
+    const model = openrouterListId(route.model)
+    if (!modelAllowed(models, model)) return { ok: false, message: `openrouter model ${model} is not in openrouterModels; request refused` }
+    const extra = openrouterFields(model, filter.kind === 'only' ? filter.slugs : [], effort)
+    return { ok: true, baseUrl: row.baseUrl, send: request => anthropicComplete(fetch, model === request.model ? request : { ...request, model }, row, apiKey, secrets, undefined, extra) }
   }
   const t = targetFor(route, cfg)
   if (!t.ok) return { ok: false, message: t.message }

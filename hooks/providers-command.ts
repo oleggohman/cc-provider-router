@@ -7,7 +7,7 @@ import { raceCall, type FetchResponse, type Sleep } from './call.ts'
 import { configCommandText, type ConfigView } from './config-edit.ts'
 import { KEY_SOURCES, configFileLine, secretsOf, shownUrl, type Config, type KeyedProvider } from './config.ts'
 import { localError, providerError, redact } from './errors.ts'
-import { ANTHROPIC_ROWS, ANTHROPIC_VERSION, authHeader, type AnthropicRow } from './providers/anthropic.ts'
+import { ANTHROPIC_ROWS, ANTHROPIC_VERSION, authHeader, openrouterListId, type AnthropicRow } from './providers/anthropic.ts'
 import { OPENAI_BASE, XAI_BASE } from './providers/openai.ts'
 import { customLabel } from './route.ts'
 import { transportLine, type TransportKind } from './transport.ts'
@@ -104,17 +104,7 @@ export function openrouterAuthor(id: string): string | undefined {
   return rest.slice(0, i).toLowerCase()
 }
 
-// The id as OpenRouter names it. The Anthropic-format list wraps a
-// non-Anthropic model (`anthropic/amazon/ergo-1.0[1m]`): when the `anthropic/`
-// prefix is followed by another `/`, both the prefix and a trailing `[1m]` are
-// dropped. Anthropic's own ids (`anthropic/claude-*[1m]`) stay as listed, since
-// `[1m]` may select the 1M variant there.
-export function openrouterListId(id: string): string {
-  if (!id.toLowerCase().startsWith('anthropic/')) return id
-  const rest = id.slice('anthropic/'.length)
-  if (!rest.includes('/')) return id
-  return rest.endsWith('[1m]') ? rest.slice(0, -'[1m]'.length) : rest
-}
+export { openrouterListId }
 
 async function listOne(fetch: ListFetch, r: Row, secrets: string[], mapId?: (id: string) => string): Promise<string> {
   if (r.keyed && !r.key) return `${r.label}: skipped (no key)`

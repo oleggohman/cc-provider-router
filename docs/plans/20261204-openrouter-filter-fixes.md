@@ -197,9 +197,9 @@ Fix: split multi-value strings everywhere; list real ids; add a separate
 **Files:**
 - Modify: `hooks/answer.ts`, `hooks/answer.test.ts`
 
-- [ ] test: `openrouter:anthropic/amazon/ergo-1.0[1m]` sends body `model` `amazon/ergo-1.0`, the allow check and thinking decision use it; `anthropic/claude-haiku-5.5[1m]` unchanged; limits/`contextWindows` still key on the typed id
-- [ ] implement in `providerSend`'s openrouter branch only
-- [ ] run tests - must pass before next task
+- [x] test: `openrouter:anthropic/amazon/ergo-1.0[1m]` sends body `model` `amazon/ergo-1.0`, the allow check and thinking decision use it; `anthropic/claude-haiku-5.5[1m]` unchanged; limits/`contextWindows` still key on the typed id
+- [x] implement in `providerSend`'s openrouter branch only
+- [x] run tests - must pass before next task
 
 ### Task 5: Listing narrowed by models, host warning
 **Files:**
