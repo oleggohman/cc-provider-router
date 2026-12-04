@@ -222,12 +222,13 @@ Fix: split multi-value strings everywhere; list real ids; add a separate
 - [x] run tests - must pass before next task
 
 ### Task 7: Verify acceptance criteria
-- [ ] `npm test` (unit + curl integration), tsc exit 0, `claude plugin validate .`
-- [ ] `scripts/automode-check.sh`
-- [ ] live probe: real OpenRouter lists through `listModels` (no key): shows `openrouter:amazon/ergo-1.0`, no `anthropic/<non-anthropic author>/`, `[1m]` only on `anthropic/claude-*`; host warning for `amazon`
-- [ ] live paid request through the new code: `SMOKE_ONLY=openrouter SMOKE_OPENROUTER_MODEL=amazon/ergo-1.0 SMOKE_OPENROUTER_PROVIDERS=amazon-bedrock,amazon-nova scripts/smoke.sh` with the key from `~/.zshenv` (never printed)
-- [ ] live `claude -p --plugin-dir <worktree>` run of `/providers config` and `/providers models` with settings `openrouterProviders: "amazon-bedrock, amazon-nova"`, `openrouterModels: "amazon"`
-- [ ] `hooks/secrets.test.ts` passes (no key in any new output)
+- [x] `npm test` (unit + curl integration), tsc exit 0, `claude plugin validate .`
+- [x] `scripts/automode-check.sh`
+- [x] live probe: real OpenRouter lists through `listModels` (no key): shows `openrouter:amazon/ergo-1.0`, no `anthropic/<non-anthropic author>/`, `[1m]` only on `anthropic/claude-*`; host warning for `amazon`
+- [x] live paid request through the new code: `SMOKE_ONLY=openrouter SMOKE_OPENROUTER_MODEL=amazon/ergo-1.0 SMOKE_OPENROUTER_PROVIDERS=amazon-bedrock,amazon-nova scripts/smoke.sh` with the key from `~/.zshenv` (never printed)
+- [x] live `claude -p --plugin-dir <worktree>` run of `/providers config` and `/providers models` with settings `openrouterProviders: "amazon-bedrock, amazon-nova"`, `openrouterModels: "amazon"`
+- [x] `hooks/secrets.test.ts` passes (no key in any new output)
+- [x] results: 823 unit pass, curl-integration pass, tsc 0, validate pass, automode 4/4; live list 6 of 282 (models: amazon), host warning + upgrade line for `amazon`, providers fetch without auth header, key never in output; smoke 7/8 then switch re-run PASS (first switch failure: the model skipped the tool call on step 1, same request the main case passed); live -p: z-ai/glm-5.4 refused locally, amazon/ergo-1.0 and the v0.5.0 listed id answered
 
 ### Task 8: [Final] Update documentation
 - [ ] README: OpenRouter section (hosts vs models, multi-value, listed ids), `/providers config` fields; upgrade notes (stale settings strings now count, host filter no longer narrows the list); exact entries do not match `:free`-style variants; `openrouter/auto` allowed only with author `openrouter`; 1M non-Anthropic models need a `contextWindows` entry for the router's window
