@@ -33,7 +33,15 @@
 //    refused, pending job or not. The engine sends requests of its own under
 //    the session's prefixed id that bypass turn.step (prompt suggestion, its
 //    own compaction, the classifier's retry); none may reach the first-party
-//    host;
+//    host. One exception, only when the loop has no pending job (`!p`; with no
+//    agent header `p` is the main loop's job): the request `/model <id>` sends
+//    to test an id it does not know (isModelCheckRequest, a strict 1-token
+//    shape, Claude Code 2.1.334). It is answered locally, never passed: a 200
+//    JSON message when ShadowOptions.modelCheck says the router can route the
+//    id, else a 400 with its reason; a missing, throwing or malformed
+//    modelCheck is the plain refusal. Nothing is sent to any host. Residual:
+//    a hook above the router could write a request of this shape; it gets only
+//    a local 200 or 400. The `.catch` never answers one;
 // 3. it matches the auto-mode classifier predicate (isClassifierRequest):
 //    passed when the autoModeClassifier option is on; with it off, refused
 //    once a step was routed since the module loaded, or while no step was
@@ -89,7 +97,9 @@ let jobSeq = 0
 // the engine-request markers changed.
 // classifierPassed / classifierRefused: requests the classifier predicate
 // decided (rule 3), for /providers. Counted where the decision is taken only.
-const counters = { shadowLeaks: 0, shadowRefused: 0, classifierPassed: 0, classifierRefused: 0 }
+// modelChecks: `/model` test requests answered 200 locally (rule 2); an
+// answer of 400 counts in shadowRefused.
+const counters = { shadowLeaks: 0, shadowRefused: 0, classifierPassed: 0, classifierRefused: 0, modelChecks: 0 }
 
 // Circuit breaker. `engineSeen` counts the engine requests the http.fetch
 // hook saw, by the host-set `next.origin.plugin === 'engine'` alone: another
@@ -116,8 +126,15 @@ const session = { routedSeen: false, stepSeen: false }
 // the only one the `.catch` reads. `classifierAllowed`: the merged value after
 // an mtime-checked re-read of the config file, bounded by its caller; rule 3
 // awaits it when given, and only its literal `true` grants the exception (a
-// rejection or any other answer is off).
-export type ShadowOptions = { autoModeClassifier: boolean; readonly classifierAllowed?: () => Promise<boolean> }
+// rejection or any other answer is off). `modelCheck`: whether the router can
+// route a model id (register.ts); rule 2 asks it for a `/model` test request
+// and never sends anything.
+export type ModelCheck = { ok: true } | { ok: false; message: string }
+export type ShadowOptions = {
+  autoModeClassifier: boolean
+  readonly classifierAllowed?: () => Promise<boolean>
+  readonly modelCheck?: (model: string) => Promise<ModelCheck>
+}
 
 // Rule 3's switch: off unless the answer is `true`.
 async function classifierAllowed(opts: ShadowOptions | null | undefined): Promise<boolean> {
@@ -131,7 +148,7 @@ async function classifierAllowed(opts: ShadowOptions | null | undefined): Promis
 
 const BLIND = "routing is off: this plugin saw no engine request for a routed step (an organization guard may hide Claude Code's requests), so none is sent; it resumes once the plugin sees a Claude Code request, or restart Claude Code"
 
-export function shadowStats(): { shadowLeaks: number; shadowRefused: number; classifierPassed: number; classifierRefused: number; pending: number; blind: boolean } {
+export function shadowStats(): { shadowLeaks: number; shadowRefused: number; classifierPassed: number; classifierRefused: number; modelChecks: number; pending: number; blind: boolean } {
   return { ...counters, pending: pending.size, blind: breaker.blind }
 }
 
@@ -143,6 +160,7 @@ export function resetShadow(): void {
   counters.shadowRefused = 0
   counters.classifierPassed = 0
   counters.classifierRefused = 0
+  counters.modelChecks = 0
   breaker.engineSeen = 0
   breaker.blind = false
   session.routedSeen = false
@@ -290,7 +308,7 @@ function unreadable(e: FetchEvent, body: any | null): boolean {
   return raw !== undefined && raw !== null && !(body && typeof body === 'object')
 }
 
-const CLASSIFIER_URL = 'https://api.anthropic.com/v1/messages?beta=true'
+const MESSAGES_URL = 'https://api.anthropic.com/v1/messages?beta=true'
 const CLASSIFIER_BETA = /^auto-mode-classifier-\d{4}-\d{2}-\d{2}$/
 const CLASSIFIER_KEYS = new Set(['data_flow', 'max_tokens', 'messages', 'metadata', 'model', 'stop_sequences', 'system', 'thinking'])
 
@@ -339,7 +357,7 @@ function flowMatches(v: unknown): boolean {
 export function isClassifierRequest(e: FetchEvent, next: Origin): boolean {
   if (next.origin?.plugin !== 'engine') return false
   if ((e.init?.method ?? 'GET') !== 'POST') return false
-  if (e.url !== CLASSIFIER_URL) return false
+  if (e.url !== MESSAGES_URL) return false
   const headers = e.init?.headers
   if (!headers) return false
   const betaKeys = Object.keys(headers).filter(k => k.toLowerCase() === 'anthropic-beta')
@@ -361,6 +379,100 @@ export function isClassifierRequest(e: FetchEvent, next: Origin): boolean {
   if (classifyModel(model).kind !== 'unprefixed' || ROUTER_ID.test(model)) return false
   if (!Object.keys(body).every(k => CLASSIFIER_KEYS.has(k))) return false
   return !Object.hasOwn(body, 'data_flow') || flowMatches((body as { data_flow?: unknown }).data_flow)
+}
+
+// `/model <id>`'s test request (docs/design-notes.md; recorded live on Claude
+// Code 2.1.334). Strict: a near miss only falls back to the plain refusal.
+// Evaluated in rule 2 only, never from the `.catch`. Returns the requested
+// model id, or null when the request is not this shape. The model must be a
+// router-prefixed or malformed id (an unprefixed one is ordinary traffic).
+const MODEL_CHECK_REQUIRED = ['model', 'max_tokens', 'messages', 'system']
+const MODEL_CHECK_OPTIONAL = ['data_flow', 'metadata']
+const MODEL_CHECK_TEXT_MAX = 64
+const BLOCK_KEYS = new Set(['type', 'text', 'cache_control'])
+
+const isPlain = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype
+
+// A text block `{type:'text', text, cache_control?}` with text of at most `max`.
+function textBlock(v: unknown, max: number): boolean {
+  if (!isPlain(v) || !Object.keys(v).every(k => BLOCK_KEYS.has(k))) return false
+  if (v.type !== 'text' || typeof v.text !== 'string' || v.text.length > max) return false
+  return !Object.hasOwn(v, 'cache_control') || isPlain(v.cache_control)
+}
+
+function isModelCheckRequest(e: FetchEvent, next: Origin): string | null {
+  if (next.origin?.plugin !== 'engine') return null
+  if ((e.init?.method ?? 'GET') !== 'POST') return null
+  if (e.url !== MESSAGES_URL) return null
+  const headers = e.init?.headers
+  if (!headers) return null
+  const betaKeys = Object.keys(headers).filter(k => k.toLowerCase() === 'anthropic-beta')
+  if (betaKeys.length !== 1) return null
+  const beta = headers[betaKeys[0]!]
+  if (typeof beta !== 'string' || beta.split(',').some(t => CLASSIFIER_BETA.test(t.trim()))) return null
+  if (hasHeader(headers, 'x-claude-code-agent-id')) return null
+  const body = parse(e.init?.body)
+  if (!isPlain(body)) return null
+  const keys = Object.keys(body)
+  if (!MODEL_CHECK_REQUIRED.every(k => keys.includes(k)) || !keys.every(k => MODEL_CHECK_REQUIRED.includes(k) || MODEL_CHECK_OPTIONAL.includes(k))) return null
+  if (body.max_tokens !== 1) return null
+  const model = body.model
+  if (typeof model !== 'string' || model === '' || model === SHADOW_MODEL || classifyModel(model).kind === 'unprefixed') return null
+  const system = body.system
+  if (!Array.isArray(system) || system.length === 0 || !system.every(b => textBlock(b, Infinity))) return null
+  const messages = body.messages
+  if (!Array.isArray(messages) || messages.length !== 1) return null
+  const m = messages[0]
+  if (!isPlain(m) || Object.keys(m).length !== 2 || m.role !== 'user') return null
+  const content = m.content
+  if (typeof content === 'string') {
+    if (content.length > MODEL_CHECK_TEXT_MAX) return null
+  } else if (!Array.isArray(content) || content.length !== 1 || !textBlock(content[0], MODEL_CHECK_TEXT_MAX)) return null
+  if (Object.hasOwn(body, 'metadata') && !isPlain(body.metadata)) return null
+  if (Object.hasOwn(body, 'data_flow') && !flowMatches(body.data_flow)) return null
+  return model
+}
+
+// The local 200 for a model check the router can route.
+function modelOk(model: string): ShadowResponse {
+  counters.modelChecks++
+  return {
+    status: 200,
+    ok: true,
+    headers: { 'content-type': 'application/json' },
+    text: JSON.stringify({
+      id: 'msg_pr_model_check',
+      type: 'message',
+      role: 'assistant',
+      model,
+      content: [{ type: 'text', text: 'ok' }],
+      stop_reason: 'end_turn',
+      stop_sequence: null,
+      usage: { input_tokens: 0, output_tokens: 0 },
+    }),
+  }
+}
+
+// The local answer to a model check: 200, the router's reason as a 400, or the
+// plain refusal when modelCheck is missing, throws, rejects or answers oddly.
+async function answerModelCheck(model: string, opts: ShadowOptions | null | undefined): Promise<ShadowResponse> {
+  let res: ModelCheck | undefined
+  try {
+    if (typeof opts?.modelCheck === 'function') res = await opts.modelCheck(model)
+  } catch {
+    return refuse()
+  }
+  if (res?.ok === true) return modelOk(model)
+  if (res?.ok === false && typeof res.message === 'string') {
+    counters.shadowRefused++
+    return {
+      status: 400,
+      ok: false,
+      headers: { 'content-type': 'application/json', 'x-should-retry': 'false' },
+      text: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: `provider-router: ${res.message}` } }),
+    }
+  }
+  return refuse()
 }
 
 // `e.messageCount` counts the loop's stored rows (reminders, attachments,
@@ -409,7 +521,10 @@ export async function shadowFetch<E extends FetchEvent, R>(e: E, next: ((e: E) =
   }
   if (namesShadow(e, body)) return { value: refuse() }
   // 2. A router-prefixed id, or a body we cannot read while a job is pending.
-  if (namesPrefixed(e, body)) return { value: refuse() }
+  if (namesPrefixed(e, body)) {
+    const checked = p ? null : isModelCheckRequest(e, next)
+    return { value: checked === null ? refuse() : await answerModelCheck(checked, opts) }
+  }
   if (pending.size > 0 && unreadable(e, body)) return { value: refuse() }
   // 3. The auto-mode classifier.
   if (isClassifierRequest(e, next)) {

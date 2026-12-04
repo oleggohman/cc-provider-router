@@ -104,13 +104,13 @@ Nothing is ever sent to any host; every other rule 2 refusal stays.
 **Files:**
 - Modify: `hooks/shadow.ts`, `hooks/shadow.test.ts`
 
-- [ ] test: the recorded shape (fixture in the test) with `modelCheck` ok → the exact 200 body, `modelChecks` 1, `next` never called
-- [ ] test: `modelCheck` not ok → 400 with the reason and `x-should-retry: false`, `shadowRefused` +1; throwing, rejecting or absent → plain refusal counted once
-- [ ] test: each single deviation refuses as today with zero network: non-engine origin, non-POST, other URL, two `anthropic-beta` headers, the classifier beta token present, agent header (also while `main` has no job), `max_tokens` 2, `tools` / `stream` / `stop_sequences` / `thinking` / `temperature` present, `system` missing or not text blocks, 2 messages, an assistant message, a non-text block, a block with an extra key, text over 64 chars (block and string forms), shadow model, a pending job for the loop, `data_flow` naming a prefixed id
-- [ ] test: the recorded shape with an unprefixed model (`claude-opus-5-5`) passes: `next` called once, `modelCheck` never called
-- [ ] test: `shadowFetchFailed` refuses the recorded shape
-- [ ] implement `isModelCheckRequest`, `MESSAGES_URL`, the rule-2 branch, `modelOk`; `ShadowOptions.modelCheck?: (model: string) => Promise<{ok: true} | {ok: false; message: string}>`; `modelChecks` in `counters`, `resetShadow` and the `shadowStats` return type; update the header's rule list (placement, `!p`, residual)
-- [ ] run tests
+- [x] test: the recorded shape (fixture in the test) with `modelCheck` ok → the exact 200 body, `modelChecks` 1, `next` never called
+- [x] test: `modelCheck` not ok → 400 with the reason and `x-should-retry: false`, `shadowRefused` +1; throwing, rejecting or absent → plain refusal counted once
+- [x] test: each single deviation refuses as today with zero network: non-engine origin, non-POST, other URL, two `anthropic-beta` headers, the classifier beta token present, agent header (also while `main` has no job), `max_tokens` 2, `tools` / `stream` / `stop_sequences` / `thinking` / `temperature` present, `system` missing or not text blocks, 2 messages, an assistant message, a non-text block, a block with an extra key, text over 64 chars (block and string forms), shadow model, a pending job for the loop, `data_flow` naming a prefixed id
+- [x] test: the recorded shape with an unprefixed model (`claude-opus-5-5`) passes: `next` called once, `modelCheck` never called
+- [x] test: `shadowFetchFailed` refuses the recorded shape
+- [x] implement `isModelCheckRequest`, `MESSAGES_URL`, the rule-2 branch, `modelOk`; `ShadowOptions.modelCheck?: (model: string) => Promise<{ok: true} | {ok: false; message: string}>`; `modelChecks` in `counters`, `resetShadow` and the `shadowStats` return type; update the header's rule list (placement, `!p`, residual)
+- [x] run tests
 
 ### Task 2: `modelCheck` from the router's routing rules
 **Files:**

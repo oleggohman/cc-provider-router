@@ -843,7 +843,7 @@ describe('routedStep: the engine answers in place', () => {
     // provider's usage (that goes to the usage record, see below).
     expect(rest.result).toEqual(t.returned)
     expect(rest.result.usage.input_tokens).toBe(0)
-    expect(shadowStats()).toEqual({ shadowLeaks: 0, shadowRefused: 0, pending: 0, blind: false, classifierPassed: 0, classifierRefused: 0 })
+    expect(shadowStats()).toEqual({ shadowLeaks: 0, shadowRefused: 0, pending: 0, blind: false, classifierPassed: 0, classifierRefused: 0, modelChecks: 0 })
   })
 
   test('openrouter with an undetermined filter: a local refusal before the shadow step, the engine never asked, zero network calls', async () => {

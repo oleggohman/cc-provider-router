@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { routedStep } from './register.ts'
 import { ID_FORMS, classifyModel } from './route.ts'
 import * as shadow from './shadow.ts'
-import { SHADOW_MODEL, ShadowError, type ShadowStepEvent, beginShadow, closeShadow, endShadow, isEngineRequest, latestJob, loopKeyOf, noteStep, openShadow, resetShadow, sessionFlags, shadowFetch, shadowFetchFailed, shadowStats } from './shadow.ts'
+import { SHADOW_MODEL, ShadowError, type ShadowOptions, type ShadowStepEvent, beginShadow, closeShadow, endShadow, isEngineRequest, latestJob, loopKeyOf, noteStep, openShadow, resetShadow, sessionFlags, shadowFetch, shadowFetchFailed, shadowStats } from './shadow.ts'
 import { cfg, drain, sleeper, tick, ZERO } from '../tests/harness.ts'
 import { REAL_DATA_FLOW } from '../tests/fixtures/classifier-data-flow.ts'
 
@@ -127,7 +127,7 @@ describe('routed step with the shadow capture', () => {
     expect(JSON.stringify(chunks)).not.toContain('ENGINE-STUB-CHUNK')
     expect(result.answer).not.toContain('ENGINE-STUB-CHUNK')
     expect(result.answer).not.toContain('sk-test-secret')
-    expect(shadowStats()).toEqual({ shadowLeaks: 0, shadowRefused: 0, pending: 0, blind: false, classifierPassed: 0, classifierRefused: 0 })
+    expect(shadowStats()).toEqual({ shadowLeaks: 0, shadowRefused: 0, pending: 0, blind: false, classifierPassed: 0, classifierRefused: 0, modelChecks: 0 })
   })
 
   test('agent header missing: refused locally (400, no retry), step ends with an error', async () => {
@@ -1053,7 +1053,7 @@ const CONVERSATION = {
 const { thread: _t, ...CONVERSATION_NO_THREAD } = CONVERSATION
 
 // Sends `ev` through shadowFetch with the host-set origin `plugin`.
-async function fetchVia(net: ReturnType<typeof network>, ev: any, opts = ON, plugin = 'engine'): Promise<any> {
+async function fetchVia(net: ReturnType<typeof network>, ev: any, opts: ShadowOptions = ON, plugin = 'engine'): Promise<any> {
   const out: any = await shadowFetch(ev, nextFrom(net, plugin), opts)
   return out.value
 }
@@ -1501,7 +1501,7 @@ describe('classifier counters: passed and refused by the predicate, for /provide
     noteStep(false)
     const net = network()
     expect(passed(await fetchVia(net, classifier(STAGE1), OFF))).toBe(true)
-    expect(shadowStats()).toMatchObject({ classifierPassed: 0, classifierRefused: 0 })
+    expect(shadowStats()).toMatchObject({ classifierPassed: 0, classifierRefused: 0, modelChecks: 0 })
   })
 
   test('requests the predicate does not match are not counted as classifier requests', async () => {
@@ -1510,7 +1510,7 @@ describe('classifier counters: passed and refused by the predicate, for /provide
     // An ordinary engine request of an unprefixed model, and a refused prefixed one.
     expect(passed(await fetchVia(net, engineReq(CONVERSATION_NO_THREAD), ON))).toBe(true)
     expect(refused(await fetchVia(net, classifier({ ...STAGE1, model: 'custom:gw:m' }), ON))).toBe(true)
-    expect(shadowStats()).toMatchObject({ classifierPassed: 0, classifierRefused: 0 })
+    expect(shadowStats()).toMatchObject({ classifierPassed: 0, classifierRefused: 0, modelChecks: 0 })
   })
 
   test('resetShadow (a module reload) clears both counters', async () => {
@@ -1519,7 +1519,7 @@ describe('classifier counters: passed and refused by the predicate, for /provide
     await fetchVia(net, classifier(STAGE1), ON)
     expect(shadowStats().classifierPassed).toBe(1)
     resetShadow()
-    expect(shadowStats()).toMatchObject({ classifierPassed: 0, classifierRefused: 0 })
+    expect(shadowStats()).toMatchObject({ classifierPassed: 0, classifierRefused: 0, modelChecks: 0 })
   })
 })
 
@@ -1816,6 +1816,183 @@ describe('http.fetch .catch with the classifier exception', () => {
     const out: any = await shadowFetchFailed(bad, caughtFrom(net, false), ON)
     expect(refused(out.value)).toBe(true)
     expect(net.calls.length).toBe(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// `/model <routed id>`'s test request (Claude Code 2.1.334): a 1-token
+// Messages request under the prefixed id that bypasses turn.step. Recorded
+// live; session ids here are fake. It is answered locally (200 when the router
+// can route the id, 400 with its reason when not); nothing is ever sent.
+
+const MODEL_CHECK_BETA = 'claude-code-20250219,claude-code-side-query-2026-09-29'
+const MODEL_CHECK_BODY = {
+  data_flow: {
+    session: { type: 'session', id: '00000000-0000-4000-8000-000000000001' },
+    edges: [{ source: { type: 'tool', id: '00000000-0000-4000-8000-000000000002' }, action: 'read', destination: { type: 'session', id: '00000000-0000-4000-8000-000000000001' } }],
+    derived_from: [{ type: 'message', id: '00000000-0000-4000-8000-000000000003' }],
+  },
+  max_tokens: 1,
+  messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi', cache_control: { type: 'ephemeral' } }] }],
+  metadata: { user_id: 'u' },
+  model: 'openrouter:amazon/ergo-1.0',
+  system: [
+    { type: 'text', text: 'x-anthropic-billing-header: cc_version=2.1.334; cc_entrypoint=cli;' },
+    { type: 'text', text: 'You are Claude Code, Anthropic\'s official CLI for Claude.', cache_control: { type: 'ephemeral' } },
+  ],
+}
+
+const modelCheckReq = (body: unknown = MODEL_CHECK_BODY, over: { headers?: Record<string, string>; url?: string; method?: string; agent?: string } = {}) =>
+  engineReq(body, { ...over, headers: { 'anthropic-beta': MODEL_CHECK_BETA, ...over.headers } })
+
+const OK_CHECK = { ...ON, modelCheck: async () => ({ ok: true as const }) }
+
+describe('model check: answered locally', () => {
+  test('the recorded shape with modelCheck ok: the exact 200 body, modelChecks 1, next never called', async () => {
+    resetShadow()
+    const net = network()
+    const seen: string[] = []
+    const opts = { ...ON, modelCheck: async (m: string) => (seen.push(m), { ok: true as const }) }
+    const r = await fetchVia(net, modelCheckReq(), opts)
+    expect(r.status).toBe(200)
+    expect(r.ok).toBe(true)
+    expect(r.headers['content-type']).toBe('application/json')
+    expect(JSON.parse(r.text)).toEqual({
+      id: 'msg_pr_model_check',
+      type: 'message',
+      role: 'assistant',
+      model: 'openrouter:amazon/ergo-1.0',
+      content: [{ type: 'text', text: 'ok' }],
+      stop_reason: 'end_turn',
+      stop_sequence: null,
+      usage: { input_tokens: 0, output_tokens: 0 },
+    })
+    expect(seen).toEqual(['openrouter:amazon/ergo-1.0'])
+    expect(net.calls.length).toBe(0)
+    expect(shadowStats()).toMatchObject({ modelChecks: 1, shadowRefused: 0, shadowLeaks: 0 })
+  })
+
+  test('a string user content of at most 64 characters matches too', async () => {
+    resetShadow()
+    const net = network()
+    const r = await fetchVia(net, modelCheckReq({ ...MODEL_CHECK_BODY, messages: [{ role: 'user', content: 'a'.repeat(64) }] }), OK_CHECK)
+    expect(r.status).toBe(200)
+    expect(net.calls.length).toBe(0)
+  })
+
+  test('modelCheck not ok: 400 with the reason, x-should-retry false, shadowRefused +1', async () => {
+    resetShadow()
+    const net = network()
+    const r = await fetchVia(net, modelCheckReq(), { ...ON, modelCheck: async () => ({ ok: false as const, message: 'no key for openrouter' }) })
+    expect(r.status).toBe(400)
+    expect(r.ok).toBe(false)
+    expect(r.headers['x-should-retry']).toBe('false')
+    expect(JSON.parse(r.text)).toEqual({ type: 'error', error: { type: 'invalid_request_error', message: 'provider-router: no key for openrouter' } })
+    expect(net.calls.length).toBe(0)
+    expect(shadowStats()).toMatchObject({ modelChecks: 0, shadowRefused: 1 })
+  })
+
+  test('modelCheck throwing, rejecting or absent: the plain refusal, counted once', async () => {
+    const variants: any[] = [
+      { ...ON, modelCheck: () => { throw new Error('boom') } },
+      { ...ON, modelCheck: async () => { throw new Error('boom') } },
+      ON,
+      { ...ON, modelCheck: async () => ({ ok: 'yes' }) },
+    ]
+    for (const opts of variants) {
+      resetShadow()
+      const net = network()
+      const r = await fetchVia(net, modelCheckReq(), opts)
+      expect(refused(r)).toBe(true)
+      expect(r.text).toContain('shadow request refused locally')
+      expect(net.calls.length).toBe(0)
+      expect(shadowStats()).toMatchObject({ modelChecks: 0, shadowRefused: 1 })
+    }
+  })
+})
+
+describe('model check: each single deviation is refused as today, zero network', () => {
+  const dropKey = (k: string) => {
+    const { [k]: _d, ...rest } = MODEL_CHECK_BODY as any
+    return rest
+  }
+  const block = (b: unknown) => ({ ...MODEL_CHECK_BODY, messages: [{ role: 'user', content: [b] }] })
+  const cases: [string, () => any, string?][] = [
+    ['a non-engine origin', () => modelCheckReq(), 'mod'],
+    ['a non-POST method', () => modelCheckReq(MODEL_CHECK_BODY, { method: 'PUT' })],
+    ['another URL', () => modelCheckReq(MODEL_CHECK_BODY, { url: 'https://api.anthropic.com/v1/messages' })],
+    ['two anthropic-beta headers', () => modelCheckReq(MODEL_CHECK_BODY, { headers: { 'Anthropic-Beta': 'x' } })],
+    ['the classifier beta token', () => modelCheckReq(MODEL_CHECK_BODY, { headers: { 'anthropic-beta': CLASSIFIER_BETA } })],
+    ['no anthropic-beta header at all', () => engineReq(MODEL_CHECK_BODY)],
+    ['an agent header', () => modelCheckReq(MODEL_CHECK_BODY, { agent: 'a1' })],
+    ['max_tokens 2', () => modelCheckReq({ ...MODEL_CHECK_BODY, max_tokens: 2 })],
+    ['tools', () => modelCheckReq({ ...MODEL_CHECK_BODY, tools: [] })],
+    ['stream', () => modelCheckReq({ ...MODEL_CHECK_BODY, stream: true })],
+    ['stop_sequences', () => modelCheckReq({ ...MODEL_CHECK_BODY, stop_sequences: ['x'] })],
+    ['thinking', () => modelCheckReq({ ...MODEL_CHECK_BODY, thinking: { type: 'disabled' } })],
+    ['temperature', () => modelCheckReq({ ...MODEL_CHECK_BODY, temperature: 0 })],
+    ['system missing', () => modelCheckReq(dropKey('system'))],
+    ['system a string', () => modelCheckReq({ ...MODEL_CHECK_BODY, system: 'You are Claude Code' })],
+    ['system not text blocks', () => modelCheckReq({ ...MODEL_CHECK_BODY, system: [{ type: 'image', text: 'x' }] })],
+    ['two messages', () => modelCheckReq({ ...MODEL_CHECK_BODY, messages: [...MODEL_CHECK_BODY.messages, ...MODEL_CHECK_BODY.messages] })],
+    ['an assistant message', () => modelCheckReq({ ...MODEL_CHECK_BODY, messages: [{ role: 'assistant', content: 'Hi' }] })],
+    ['a non-text block', () => modelCheckReq(block({ type: 'image', source: {} }))],
+    ['a block with an extra key', () => modelCheckReq(block({ type: 'text', text: 'Hi', citations: [] }))],
+    ['a text block over 64 characters', () => modelCheckReq(block({ type: 'text', text: 'a'.repeat(65) }))],
+    ['a string content over 64 characters', () => modelCheckReq({ ...MODEL_CHECK_BODY, messages: [{ role: 'user', content: 'a'.repeat(65) }] })],
+    ['the shadow model', () => modelCheckReq({ ...MODEL_CHECK_BODY, model: SHADOW_MODEL })],
+    ['data_flow naming a prefixed id', () => modelCheckReq({ ...MODEL_CHECK_BODY, data_flow: { session: { id: 'openrouter:amazon/ergo-1.0' } } })],
+    ['data_flow not an object', () => modelCheckReq({ ...MODEL_CHECK_BODY, data_flow: [] })],
+    ['a body that is not JSON', () => modelCheckReq('{"model":"openrouter:a/b"')],
+  ]
+  for (const [name, make, origin] of cases) {
+    test(name, async () => {
+      resetShadow()
+      const net = network()
+      const r = await fetchVia(net, make(), OK_CHECK, origin ?? 'engine')
+      expect(refused(r)).toBe(true)
+      expect(r.text).toContain('shadow request refused locally')
+      expect(net.calls.length).toBe(0)
+      expect(shadowStats().modelChecks).toBe(0)
+    })
+  }
+
+  test('an agent header is refused also while main has no job', async () => {
+    resetShadow()
+    const net = network()
+    expect(refused(await fetchVia(net, modelCheckReq(MODEL_CHECK_BODY, { agent: 'a1' }), OK_CHECK))).toBe(true)
+    expect(net.calls.length).toBe(0)
+  })
+
+  test('a pending job for the loop', async () => {
+    resetShadow()
+    const net = network()
+    const r = await withJobs(['main'], () => fetchVia(net, modelCheckReq(), OK_CHECK))
+    expect(refused(r)).toBe(true)
+    expect(net.calls.length).toBe(0)
+    expect(shadowStats().modelChecks).toBe(0)
+  })
+})
+
+describe('model check: other cases', () => {
+  test('the recorded shape with an unprefixed model passes: next once, modelCheck never called', async () => {
+    resetShadow()
+    const net = network()
+    let asked = 0
+    const opts = { ...ON, modelCheck: async () => (asked++, { ok: true as const }) }
+    const r = await fetchVia(net, modelCheckReq({ ...MODEL_CHECK_BODY, model: 'claude-opus-5-5' }), opts)
+    expect(passed(r)).toBe(true)
+    expect(net.calls.length).toBe(1)
+    expect(asked).toBe(0)
+  })
+
+  test('shadowFetchFailed refuses the recorded shape', () => {
+    resetShadow()
+    const net = network()
+    const out: any = shadowFetchFailed(modelCheckReq(), Object.assign(nextFrom(net, 'engine'), { called: false }), OK_CHECK)
+    expect(refused(out.value)).toBe(true)
+    expect(net.calls.length).toBe(0)
+    expect(shadowStats().modelChecks).toBe(0)
   })
 })
 
