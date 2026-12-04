@@ -1929,6 +1929,7 @@ describe('model check: each single deviation is refused as today, zero network',
     ['the side-query beta token as a substring only', () => modelCheckReq(MODEL_CHECK_BODY, { headers: { 'anthropic-beta': 'x-claude-code-side-query-2026-09-29-y' } })],
     ['an agent header', () => modelCheckReq(MODEL_CHECK_BODY, { agent: 'a1' })],
     ['max_tokens 2', () => modelCheckReq({ ...MODEL_CHECK_BODY, max_tokens: 2 })],
+    ['max_tokens a string', () => modelCheckReq({ ...MODEL_CHECK_BODY, max_tokens: '1' })],
     ['tools', () => modelCheckReq({ ...MODEL_CHECK_BODY, tools: [] })],
     ['stream', () => modelCheckReq({ ...MODEL_CHECK_BODY, stream: true })],
     ['stop_sequences', () => modelCheckReq({ ...MODEL_CHECK_BODY, stop_sequences: ['x'] })],
@@ -1937,15 +1938,22 @@ describe('model check: each single deviation is refused as today, zero network',
     ['system missing', () => modelCheckReq(dropKey('system'))],
     ['system a string', () => modelCheckReq({ ...MODEL_CHECK_BODY, system: 'You are Claude Code' })],
     ['system not text blocks', () => modelCheckReq({ ...MODEL_CHECK_BODY, system: [{ type: 'image', text: 'x' }] })],
+    ['system an empty list', () => modelCheckReq({ ...MODEL_CHECK_BODY, system: [] })],
     ['two messages', () => modelCheckReq({ ...MODEL_CHECK_BODY, messages: [...MODEL_CHECK_BODY.messages, ...MODEL_CHECK_BODY.messages] })],
     ['an assistant message', () => modelCheckReq({ ...MODEL_CHECK_BODY, messages: [{ role: 'assistant', content: 'Hi' }] })],
+    ['a message with an extra key', () => modelCheckReq({ ...MODEL_CHECK_BODY, messages: [{ role: 'user', content: 'Hi', name: 'n' }] })],
+    ['two content blocks', () => modelCheckReq({ ...MODEL_CHECK_BODY, messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }, { type: 'text', text: 'Hi' }] }] })],
     ['a non-text block', () => modelCheckReq(block({ type: 'image', source: {} }))],
     ['a block with an extra key', () => modelCheckReq(block({ type: 'text', text: 'Hi', citations: [] }))],
+    ['a cache_control that is not an object', () => modelCheckReq(block({ type: 'text', text: 'Hi', cache_control: 'ephemeral' }))],
     ['a text block over 64 characters', () => modelCheckReq(block({ type: 'text', text: 'a'.repeat(65) }))],
     ['a string content over 64 characters', () => modelCheckReq({ ...MODEL_CHECK_BODY, messages: [{ role: 'user', content: 'a'.repeat(65) }] })],
     ['the shadow model', () => modelCheckReq({ ...MODEL_CHECK_BODY, model: SHADOW_MODEL })],
     ['data_flow naming a prefixed id', () => modelCheckReq({ ...MODEL_CHECK_BODY, data_flow: { session: { id: 'openrouter:amazon/ergo-1.0' } } })],
     ['data_flow not an object', () => modelCheckReq({ ...MODEL_CHECK_BODY, data_flow: [] })],
+    ['metadata a list', () => modelCheckReq({ ...MODEL_CHECK_BODY, metadata: [] })],
+    ['metadata a string', () => modelCheckReq({ ...MODEL_CHECK_BODY, metadata: 'u' })],
+    ['an own __proto__ key in the raw body', () => modelCheckReq(`{"__proto__":{},${JSON.stringify(MODEL_CHECK_BODY).slice(1)}`)],
     ['a body that is not JSON', () => modelCheckReq('{"model":"openrouter:a/b"')],
   ]
   for (const [name, make, origin] of cases) {
@@ -1978,6 +1986,28 @@ describe('model check: each single deviation is refused as today, zero network',
 })
 
 describe('model check: other cases', () => {
+  test('a job pending on another loop only: main is still answered 200, zero network', async () => {
+    resetShadow()
+    const net = network()
+    const r = await withJobs(['a1'], () => fetchVia(net, modelCheckReq(), OK_CHECK))
+    expect(r.status).toBe(200)
+    expect(net.calls.length).toBe(0)
+    expect(shadowStats()).toMatchObject({ modelChecks: 1, shadowLeaks: 0 })
+  })
+
+  test('a malformed id reaches modelCheck, whose reason is the 400, zero network', async () => {
+    resetShadow()
+    const net = network()
+    const seen: string[] = []
+    const opts = { ...ON, modelCheck: async (m: string) => (seen.push(m), { ok: false as const, message: 'malformed model id' }) }
+    const r = await fetchVia(net, modelCheckReq({ ...MODEL_CHECK_BODY, model: 'openai:' }), opts)
+    expect(r.status).toBe(400)
+    expect(r.text).toContain('provider-router: malformed model id')
+    expect(seen).toEqual(['openai:'])
+    expect(net.calls.length).toBe(0)
+    expect(shadowStats().modelChecks).toBe(0)
+  })
+
   test('the recorded shape with an unprefixed model passes: next once, modelCheck never called', async () => {
     resetShadow()
     const net = network()
