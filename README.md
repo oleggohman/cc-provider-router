@@ -640,6 +640,8 @@ If a write is cut short, the file may be incomplete. A bad file fails closed:
   `/plugin config` stores) is now split into entries and counts. An old value
   left there now wins over the config file's; a warning names both when the
   file holds the field too. Clear the setting if the file should decide.
+  In a `customEndpoints` settings string, put an endpoint whose URL has a
+  `?` or `#` last or on its own line: a comma after it is not a separator.
 - `openrouterProviders` no longer narrows `/providers models`; it is a host
   filter only. Use `openrouterModels` to list fewer models.
 - `amazon` is not a host. Replace `openrouterProviders: amazon` with
