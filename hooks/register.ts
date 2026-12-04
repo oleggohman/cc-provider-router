@@ -161,27 +161,38 @@ async function cachedConfig($: any, options: Parameters<Register>[1], cache: Con
 // keys are kept (the env part is loaded first, so a failed env read fails
 // the step as before).
 async function freshConfig($: any, options: Parameters<Register>[1], cache: ConfigCache, shadowOptions: ShadowOptions): Promise<Config> {
+  return (await freshState($, options, cache, shadowOptions)).cfg
+}
+
+// freshConfig, with `fresh`: whether the file check finished within its bound.
+async function freshState($: any, options: Parameters<Register>[1], cache: ConfigCache, shadowOptions: ShadowOptions): Promise<{ cfg: Config; fresh: boolean }> {
   await envOf($, options, cache)
   const file = fileOf(cache)
   const done = await refreshWithin($, file, CONFIG_FILE_TIMEOUT_MS)
   shadowOptions.autoModeClassifier = classifierOn(options, file)
   const cfg = await cachedConfig($, options, cache)
-  return done ? cfg : withFileUnchecked(cfg, options)
+  return { cfg: done ? cfg : withFileUnchecked(cfg, options), fresh: done }
 }
 
 // The config after `/providers config set` / `unset` wrote the file: a check
 // still in flight is awaited first (it may hold the old text), the cached
 // mtime is cleared (a write the stat cannot tell apart from the last
-// version must still be re-read), then freshConfig re-reads the file.
-async function configAfterWrite($: any, options: Parameters<Register>[1], cache: ConfigCache, shadowOptions: ShadowOptions): Promise<Config> {
+// version must still be re-read), then freshState re-reads the file. The
+// wait is bounded at 1 s (refreshWithin shares the check in flight): past
+// it the last known config is returned as unchecked, `fresh` false, and the
+// mtime is cleared once that check ends, so the next check re-reads the file.
+async function configAfterWrite($: any, options: Parameters<Register>[1], cache: ConfigCache, shadowOptions: ShadowOptions): Promise<{ cfg: Config; fresh: boolean }> {
   const file = fileOf(cache)
-  try {
-    await file.pending
-  } catch {
-    // The check never rejects (reloadFileIfChanged); nothing to wait for.
+  const pending = file.pending
+  if (pending && !(await refreshWithin($, file, CONFIG_FILE_TIMEOUT_MS))) {
+    const forget = () => {
+      file.mtimeMs = undefined
+    }
+    void pending.then(forget, forget)
+    return { cfg: withFileUnchecked(await cachedConfig($, options, cache), options), fresh: false }
   }
   file.mtimeMs = undefined
-  return freshConfig($, options, cache, shadowOptions)
+  return freshState($, options, cache, shadowOptions)
 }
 
 // Rule 3's question for a request that matches the classifier predicate: the
@@ -315,7 +326,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     try {
-      await $.command.register({ name: 'providers', description: 'Provider router: configured providers, keys, shadow counters; /providers models lists models', argumentHint: '[models]' })
+      await $.command.register({ name: 'providers', description: 'Provider router: configured providers, keys, shadow counters; /providers models lists models; /providers config shows and edits the config file', argumentHint: '[models | config]' })
     } catch {
       // Registration refused (e.g. a mode without commands): the router still works.
     }

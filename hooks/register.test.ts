@@ -139,6 +139,20 @@ test('a failed config load is not kept: the step ends with a local error, the ne
   expect(net.length).toBe(0)
 })
 
+test('session.start: /providers is registered with both subcommands in its hint', async ($, on) => {
+  const specs: any[] = []
+  on('command.register', (_$: any, e: any) => {
+    specs.push(e)
+    return { value: undefined } as any
+  })
+  on('session.start', (_$: any, e: any) => ({ cwd: e.cwd }) as any)
+  await ($ as any).session.start({ cwd: '/tmp', surface: null, isInteractive: false })
+  expect(specs.length).toBe(1)
+  expect(specs[0].name).toBe('providers')
+  expect(specs[0].argumentHint).toBe('[models | config]')
+  expect(specs[0].description).toContain('/providers config')
+})
+
 test('session.start: a refused /providers registration does not fail the session', async ($, on) => {
   let asked = 0
   on('command.register', () => {
@@ -621,6 +635,22 @@ describe('the config file, through the registered hooks', () => {
       const text = await run('config set openrouterProviders amazon')
       expect(text).toContain('openrouterProviders: only amazon [file]')
       expect(text).not.toContain('z-ai')
+    })
+
+    test('a file check that never ends does not hang the command after the write; the reply says the view may be old', async () => {
+      const hooks = registeredAll()
+      const f = file$({ text: JSON.stringify({ openrouterProviders: ['zai'] }), mtimeMs: 7 })
+      const run = runWith(hooks, f)
+      // The command's own check never ends; every bound ends at once.
+      const stat = f.$.fs.stat
+      let first = true
+      f.$.fs.stat = (p: string) => (first ? ((first = false), new Promise<never>(() => undefined)) : stat(p))
+      f.$.clock.sleep = async () => undefined
+      const text = await run('config set openrouterProviders amazon')
+      expect(JSON.parse(f.disk.entry!.text)).toEqual({ openrouterProviders: ['amazon'] })
+      expect(text).toContain(`openrouterProviders written to ${PATH}`)
+      expect(text).toContain('the config file check did not finish in time')
+      expect(text).toContain('openrouterProviders: undetermined (config file check timed out)')
     })
 
     test('refused or cut-short writes leave no openrouter: network call', async () => {

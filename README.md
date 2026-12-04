@@ -557,8 +557,12 @@ models whose author matches a slug (see [OpenRouter](#openrouter)).
 its source (`settings`, `file` or `default`) and how many entries were skipped.
 No key is shown.
 
-`set` and `unset` edit the plugin's [config file](#config-file) and nothing
-else; keys are never written. Field names are case-insensitive.
+`set` and `unset` edit the plugin's [config file](#config-file) and no other
+file; keys are never written. Field names are case-insensitive. A write
+rewrites the whole file as JSON indented by two spaces: the other fields keep
+their values, but not their layout, a number beyond JSON double precision is
+rounded (one too large becomes `null`), and of a repeated name only the last
+value is kept.
 
 | Field | `set` value |
 |---|---|
@@ -577,15 +581,19 @@ else; keys are never written. Field names are case-insensitive.
 The value is checked with the same rules as the file load. One bad entry
 refuses the whole value, and nothing is written. The router also refuses:
 
-- a config file that is invalid JSON, not an object, unreadable or over 4 MiB:
-  fix it by hand first;
+- a config file that is invalid JSON (an empty file too), not an object,
+  unreadable or over 4 MiB: fix it by hand first;
 - a key field (`ZAI_API_KEY` and the like): `keys are never stored in this
   file`;
-- a value that contains one of your configured keys;
+- a value that contains one of your configured keys, or anything shaped like
+  a key (`sk-...`, `Bearer ...`);
+- a `customEndpoints` URL with a query string or a fragment;
+- a `contextWindows` entry with a space in it: separate entries with commas;
 - an empty `openrouterProviders`: use `unset` for no filter.
 
 A refusal does not quote the value. After a write, the reply shows the new
-merged view. A non-empty settings list still wins over the file for
+merged view; if the file could not be re-checked within 1 s, the reply says
+the values may be the old ones. A non-empty settings list still wins over the file for
 `openrouterProviders`, `customEndpoints` and `contextWindows`, and the reply
 notes it. The classifier is on only when no source says otherwise, so a
 `false` in the settings keeps it off whatever the file says.

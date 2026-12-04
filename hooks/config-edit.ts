@@ -5,12 +5,17 @@
 // Only normalized, accepted values are shown (the slugs after
 // normalizeProviderSlugs, endpoint URLs without user info, windows as parsed).
 // A dropped entry is a count, never its text; file text is never quoted; the
-// output goes through `redact` with every configured key.
+// output goes through `redact` with every key value read (in use or not).
 //
 // Editing: the new value is validated with the config load's own normalizers
-// (config.ts), never against the file's other content. A refusal never quotes
-// the value or the field name (either may be a pasted key), writes nothing and
-// leaves the file as it was; the user fixes a bad file by hand.
+// (config.ts), never against the file's other content; `set` is stricter than
+// the load where a typed value is likely a mistake or a secret (anything
+// shaped like a key, a query string in an endpoint URL, a space in a model
+// id). A refusal never quotes the value or the field name (either may be a
+// pasted key), writes nothing and leaves the file as it was; the user fixes a
+// bad file by hand. A write re-serializes the whole file (JSON.parse, then
+// JSON.stringify with two spaces): other fields keep their values, not their
+// layout.
 
 import {
   CONFIG_FILE_MAX_BYTES,
@@ -43,8 +48,9 @@ export type ConfigIO = {
 // of `register`) and the file's tracked state, to tell the sources apart.
 // An edit also needs `io` and `refresh`: the config as re-read after the
 // write (register.ts awaits a check in flight, clears the cached mtime and
-// rebuilds the config).
-export type ConfigView = { options: Options; file?: ConfigFile; io?: ConfigIO; refresh?: () => Promise<Config> }
+// rebuilds the config), with `fresh` false when that re-read did not finish
+// within its bound (the config is then the last known one).
+export type ConfigView = { options: Options; file?: ConfigFile; io?: ConfigIO; refresh?: () => Promise<{ cfg: Config; fresh: boolean }> }
 
 // The fields the config file holds; `set` / `unset` accept exactly these
 // (matched case-insensitively), in the order the show lists them.
@@ -126,7 +132,7 @@ export function configShowText(cfg: Config, view: ConfigView): string {
   lines.push(`  contextWindows: ${windows.length > 0 ? windows.join(', ') : 'none'} [${windowsFrom}]${skipped(cfg, 'contextWindows', windowsFrom)}`)
   lines.push(`  autoModeClassifier: ${cfg.autoModeClassifier ? 'on' : 'off'} [${classifierFrom}]`)
   lines.push('A non-empty settings list wins over the file; the classifier is on only when no source says otherwise.')
-  return redact(lines.join('\n'), secretsOf(cfg))
+  return redact(lines.join('\n'), keysOf(cfg))
 }
 
 // ---------------------------------------------------------------------------
@@ -134,6 +140,7 @@ export function configShowText(cfg: Config, view: ConfigView): string {
 
 const USAGE = 'usage: /providers config [set <field> <value> | unset <field>]; fields: ' + CONFIG_FIELDS.join(', ')
 const NO_KEYS = 'keys are never stored in this file: use env or the /config key fields'
+const STALE = 'note: the config file check did not finish in time, so the values above may be the old ones; run /providers config again.'
 
 type Refusal = { ok: false; reason: string }
 
@@ -148,11 +155,17 @@ function fieldOf(name: string): { ok: true; field: ConfigField } | Refusal {
 
 // The value as the JSON the file holds, checked with the config load's own
 // rules. Any dropped entry refuses the whole value; reasons never quote it.
+// Also refused, though the load would take them: a value `redact` would
+// change (shaped like a key, configured here or not), a query string or
+// fragment in an endpoint URL (a likely place for a key; the request path is
+// appended to the URL, so it could not work), and a space in a model id
+// (entries separated by spaces instead of commas).
 function valueOf(field: ConfigField, value: string, secrets: readonly string[]): { ok: true; json: unknown } | Refusal {
   const lower = value.toLowerCase()
   if (secrets.some(k => k.trim() !== '' && lower.includes(k.trim().toLowerCase()))) {
     return { ok: false, reason: 'the value contains a configured API key; nothing was written' }
   }
+  if (redact(value) !== value) return { ok: false, reason: `the value looks like an API key; ${NO_KEYS}` }
   if (field === 'autoModeClassifier') {
     const v = lower.trim()
     return v === 'true' || v === 'false' ? { ok: true, json: v === 'true' } : { ok: false, reason: 'expected true or false' }
@@ -170,6 +183,8 @@ function valueOf(field: ConfigField, value: string, secrets: readonly string[]):
   for (const [i, raw] of items.entries()) {
     const e = field === 'customEndpoints' ? endpointEntry(raw) : windowEntry(raw)
     if (!e.ok) return { ok: false, reason: `entry ${i + 1}: ${e.reason}` }
+    if (field === 'customEndpoints' && /[?#]/.test(raw)) return { ok: false, reason: `entry ${i + 1}: a query string or fragment in the URL is not allowed` }
+    if (field === 'contextWindows' && /\s/.test(raw)) return { ok: false, reason: `entry ${i + 1}: a model id has no spaces; separate entries with commas` }
   }
   return { ok: true, json: items }
 }
@@ -249,13 +264,19 @@ async function edit(action: 'set' | 'unset', field: ConfigField, json: unknown, 
     failure = `could not write the file${codeOf(err)}; it may be incomplete (a bad file refuses openrouter: requests and turns the classifier off until fixed)`
   }
   let fresh = cfg
+  let stale = true
   try {
-    fresh = (await view.refresh?.()) ?? cfg
+    const r = await view.refresh?.()
+    if (r) {
+      fresh = r.cfg
+      stale = !r.fresh
+    }
   } catch {
-    // The old state is shown.
+    // The old state is shown, and said to be.
   }
-  if (failure) return redact(`config ${action} failed: ${failure}\n${configShowText(fresh, view)}`, secrets)
+  if (failure) return redact(`config ${action} failed: ${failure}\n${configShowText(fresh, view)}${stale ? `\n${STALE}` : ''}`, secrets)
   const lines = [`config ${action}: ${field} ${action === 'set' ? 'written to' : 'removed from'} ${path}`, configShowText(fresh, view)]
+  if (stale) lines.push(STALE)
   for (const n of [overrideNote(action, field, json, fresh, view), offNote(action, field, json)]) if (n) lines.push(n)
   return redact(lines.join('\n'), [...secrets, ...keysOf(fresh)])
 }

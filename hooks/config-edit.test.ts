@@ -86,6 +86,14 @@ describe('configShowText', () => {
     expect(t.toLowerCase()).not.toContain(KEY.toLowerCase())
     expect(t).not.toContain('GWKEYvaluecdefmnop')
   })
+
+  test('a key that was read but is not in use never appears either', () => {
+    const SHADOWED = 'ENVKEYshadowed4321'
+    const env: EnvPart = { keys: { openrouter: 'ORKEYvalue6789mnop' }, customKeys: new Map(), rawKeys: ['ORKEYvalue6789mnop', SHADOWED], warnings: [] }
+    const t = show({}, loaded({ contextWindows: [`${SHADOWED}=1000`] }), env)
+    expect(t).toContain('contextWindows: [redacted]=1000 [file]')
+    expect(t).not.toContain(SHADOWED)
+  })
 })
 
 // set / unset: a fresh read, an edit of the raw object, one write, then the
@@ -94,7 +102,7 @@ describe('configShowText', () => {
 const KEY = 'ORKEYvalue6789mnop'
 const KEYED: EnvPart = { keys: { openrouter: KEY }, customKeys: new Map(), rawKeys: [KEY], warnings: [] }
 
-type Disk = { text?: string; statErr?: unknown; kind?: string; size?: number; readErr?: unknown; existsAnyway?: boolean; writeErr?: unknown }
+type Disk = { text?: string; statErr?: unknown; kind?: string; size?: number; readErr?: unknown; existsAnyway?: boolean; writeErr?: unknown; stale?: boolean; refreshErr?: unknown }
 
 function rig(disk: Disk = {}, options: Record<string, any> = {}, env: EnvPart = ENVPART, pathArg: string | null = PATH) {
   const path = pathArg ?? undefined
@@ -132,7 +140,11 @@ function rig(disk: Disk = {}, options: Record<string, any> = {}, env: EnvPart = 
     options,
     file,
     io,
-    refresh: async () => (calls.refresh++, current()),
+    refresh: async () => {
+      calls.refresh++
+      if (disk.refreshErr) throw disk.refreshErr
+      return { cfg: current(), fresh: !disk.stale }
+    },
   }
   const run = async (rest: string) => configCommandText(rest, current(), view)
   return { run, writes, disk, calls, view }
@@ -206,6 +218,7 @@ describe('config set / unset', () => {
       ['too big', { text: '{}', size: CONFIG_FILE_MAX_BYTES + 1 }, PATH, /over 4 MiB/],
       ['unreadable', { text: '{}', readErr: err('EACCES') }, PATH, /unreadable \(EACCES\)/],
       ['not JSON', { text: '{ nope' }, PATH, /invalid JSON/],
+      ['empty file', { text: '' }, PATH, /invalid JSON/],
       ['not an object', { text: '[1]' }, PATH, /expected a JSON object/],
     ]
     for (const [name, disk, path, re] of cases) {
@@ -239,6 +252,12 @@ describe('config set / unset', () => {
       ['set customEndpoints nonsense-entry', /expected name=http\(s\):\/\/url/, ['nonsense-entry']],
       ['set contextWindows m=abc', /expected model=tokens/, ['m=abc']],
       ['set contextWindows m=0', /expected model=tokens/, []],
+      ['set contextWindows openai:gpt-5=400000 xai:grok-4=100', /entry 1: a model id has no spaces; separate entries with commas/, ['grok-4']],
+      ['set contextWindows a=1, b=2 c=3', /entry 2: a model id has no spaces/, ['c=3']],
+      ['set contextWindows sk-abcdefgh12345678XYZ=1000', /looks like an API key/, ['sk-abcdefgh12345678XYZ']],
+      ['set openrouterProviders amazon sk-proj-abcdefgh12345678', /looks like an API key/, ['sk-proj-abcdefgh12345678']],
+      ['set customEndpoints x=https://h.test/v1?api_key=SECRETVALUE123', /entry 1: a query string or fragment in the URL is not allowed/, ['SECRETVALUE123']],
+      ['set customEndpoints a=http://a.example/v1, x=https://h.test/v1#SECRETVALUE456', /entry 2: a query string or fragment in the URL is not allowed/, ['SECRETVALUE456']],
       ['set autoModeClassifier maybe', /expected true or false/, ['maybe']],
       ['set autoModeClassifier', /usage/, []],
       ['unset', /usage/, []],
@@ -267,6 +286,21 @@ describe('config set / unset', () => {
     expect(t).toContain('could not write the file (EACCES)')
     expect(t).not.toContain(KEY)
     expect(r.calls.refresh).toBe(1)
+  })
+
+  test('a refresh that did not finish, or failed, is said in the reply; a finished one is not', async () => {
+    const STALE = 'the config file check did not finish in time'
+    const a = rig({ text: '{}', stale: true })
+    const t = await a.run('set openrouterProviders amazon')
+    expect(a.writes.length).toBe(1)
+    expect(t).toContain(`openrouterProviders written to ${PATH}`)
+    expect(t).toContain(STALE)
+    const b = rig({ text: JSON.stringify({ openrouterProviders: ['amazon'] }), refreshErr: new Error('boom') })
+    expect(await b.run('unset openrouterProviders')).toContain(STALE)
+    const c = rig({ text: '{}', stale: true, writeErr: Object.assign(new Error('failed'), { code: 'EACCES' }) })
+    expect(await c.run('set openrouterProviders amazon')).toContain(STALE)
+    const d = rig({ text: '{}' })
+    expect(await d.run('set openrouterProviders amazon')).not.toContain(STALE)
   })
 
   test('settings note: a non-empty settings list wins over the file', async () => {

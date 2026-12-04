@@ -61,8 +61,10 @@ are in `README.md`; the engine behaviour the design depends on is in
   routed step's start, at `/providers` and, bounded at 1 s, for a request
   that reached rule 3 and matches the classifier predicate; env keys are kept
   across a re-read. `/providers config set|unset` writes the file (fresh raw
-  read; never keys); after the write `configAfterWrite` awaits a pending check,
-  clears `mtimeMs` and runs `freshConfig`. Merge rules in the `config.ts` header: a non-empty list
+  read, the whole file re-serialized; never keys, nor a value `redact` would
+  change); after the write `configAfterWrite` awaits a pending check (bounded
+  at 1 s; past it the reply says the view may be old), clears `mtimeMs` and
+  runs `freshState`. Merge rules in the `config.ts` header: a non-empty list
   option wins, else the file's; the classifier is on only when no source says
   otherwise (a bad, unreadable or unchecked file is off). **The
   `openrouterProviders` filter fails closed** (`openrouterFilterOf`, header of
