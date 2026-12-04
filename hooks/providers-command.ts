@@ -102,7 +102,37 @@ function parseIds(text: string): string[] | null {
   }
 }
 
-async function listOne(fetch: ListFetch, r: Row, secrets: string[]): Promise<string> {
+// The author segment of an OpenRouter model id. OpenRouter's Anthropic-format
+// list prefixes every id with `anthropic/` (`anthropic/amazon/nova-pro-v1`,
+// `anthropic/claude-haiku-5.5[1m]`): one leading `anthropic/` is stripped when
+// the rest still holds a `/`, and the author is the lower-cased text before the
+// first `/` of what remains. An id without `/` has no author.
+export function openrouterAuthor(id: string): string | undefined {
+  let rest = id
+  if (rest.toLowerCase().startsWith('anthropic/') && rest.slice('anthropic/'.length).includes('/')) rest = rest.slice('anthropic/'.length)
+  const i = rest.indexOf('/')
+  if (i <= 0) return undefined
+  return rest.slice(0, i).toLowerCase()
+}
+
+// How a row's list is narrowed: `keep` selects ids, `header` words the count.
+type ListFilter = { keep: (id: string) => boolean; header: (n: number, total: number) => string }
+
+// The openrouter row's list filter from `openrouterProviders` (only the `only`
+// kind narrows; a slug's part after `/` is a quantization, not the author).
+function openrouterListFilter(f: Config['openrouterFilter']): ListFilter | undefined {
+  if (f.kind !== 'only') return undefined
+  const authors = new Set(f.slugs.map(s => s.split('/')[0]!.toLowerCase()))
+  return {
+    keep: id => {
+      const a = openrouterAuthor(id)
+      return a !== undefined && authors.has(a)
+    },
+    header: (n, total) => `openrouter: ${n} of ${total} models by author (only ${f.slugs.join(', ')})`,
+  }
+}
+
+async function listOne(fetch: ListFetch, r: Row, secrets: string[], filter?: ListFilter): Promise<string> {
   if (r.keyed && !r.key) return `${r.label}: skipped (no key)`
   let headers: Record<string, string> = {}
   let url: string
@@ -123,14 +153,16 @@ async function listOne(fetch: ListFetch, r: Row, secrets: string[]): Promise<str
   const ids = parseIds(res.text)
   if (!ids) return localError(r.label, `unreadable model list (status ${res.status})`, secrets).text
   if (ids.length === 0) return `${r.label}: no models listed`
-  return [`${r.label}: ${ids.length} model${ids.length === 1 ? '' : 's'}`, ...ids.map(id => `  ${r.label}:${redact(id, secrets)}`)].join('\n')
+  const shown = filter ? ids.filter(filter.keep) : ids
+  const header = filter ? redact(filter.header(shown.length, ids.length), secrets) : `${r.label}: ${ids.length} model${ids.length === 1 ? '' : 's'}`
+  return [header, ...shown.map(id => `  ${r.label}:${redact(id, secrets)}`)].join('\n')
 }
 
 // One provider's list, or a line saying it did not answer in time (one
 // hanging endpoint must not stall the command).
-async function listWithin(fetch: ListFetch, r: Row, secrets: string[], sleep: Sleep): Promise<string> {
+async function listWithin(fetch: ListFetch, r: Row, secrets: string[], sleep: Sleep, filter?: ListFilter): Promise<string> {
   // Nothing aborts this signal, so the outcome is never 'cancelled'.
-  const out = await raceCall(sleep, new AbortController().signal, () => listOne(fetch, r, secrets), LIST_TIMEOUT_MS)
+  const out = await raceCall(sleep, new AbortController().signal, () => listOne(fetch, r, secrets, filter), LIST_TIMEOUT_MS)
   if (out.kind === 'done') return out.value
   if (out.kind === 'failed') return localError(r.label, `unreachable: ${String(out.error)}`, secrets).text
   return `${r.label}: no answer within ${Math.round(LIST_TIMEOUT_MS / 1000)} s`
@@ -150,7 +182,17 @@ export async function listModels(fetch: ListFetch, cfg: Config, sleep: Sleep): P
     return `no provider has a key: set ${keyEnvNames()} (or the /config fields), or add a custom endpoint`
   }
   const secrets = secretsOf(cfg)
-  const parts = await Promise.all(list.map(r => listWithin(fetch, r, secrets, sleep)))
+  const parts = await Promise.all(
+    list.map(r => {
+      if (r.keyed !== 'openrouter') return listWithin(fetch, r, secrets, sleep)
+      if (!r.key) return `${r.label}: skipped (no key)`
+      // Fail closed: with an undetermined filter nothing is fetched.
+      if (cfg.openrouterFilter.kind === 'undetermined') {
+        return redact(`${r.label}: not listed (filter undetermined: ${cfg.openrouterFilter.reason})`, secrets)
+      }
+      return listWithin(fetch, r, secrets, sleep, openrouterListFilter(cfg.openrouterFilter))
+    }),
+  )
   return parts.join('\n')
 }
 

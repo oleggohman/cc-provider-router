@@ -123,10 +123,10 @@
 - Modify: `hooks/providers-command.ts`
 - Modify: `hooks/providers-command.test.ts`
 
-- [ ] write failing tests for `openrouterAuthor` (prefixed 3-segment id, prefixed 2-segment Claude id, unprefixed id, id with `[1m]` suffix, id without `/`, upper-case author)
-- [ ] write failing tests for the listing: `only ['amazon']` keeps only `anthropic/amazon/*` and shows `N of M`; `only ['z-ai']` matches `anthropic/z-ai/glm-5.4[1m]`; slug `deepinfra/fp8` matches author `deepinfra`; zero matches line; `none` lists all with the old header; `undetermined` makes zero fetch calls for openrouter and prints the reason; other rows untouched
-- [ ] implement `openrouterAuthor` and the filter in `listOne` / `listModels`
-- [ ] run `claude plugin test .` - must pass
+- [x] write failing tests for `openrouterAuthor` (prefixed 3-segment id, prefixed 2-segment Claude id, unprefixed id, id with `[1m]` suffix, id without `/`, upper-case author)
+- [x] write failing tests for the listing: `only ['amazon']` keeps only `anthropic/amazon/*` and shows `N of M`; `only ['z-ai']` matches `anthropic/z-ai/glm-5.4[1m]`; slug `deepinfra/fp8` matches author `deepinfra`; zero matches line; `none` lists all with the old header; `undetermined` makes zero fetch calls for openrouter and prints the reason; other rows untouched
+- [x] implement `openrouterAuthor` and the filter in `listOne` / `listModels`
+- [x] run `claude plugin test .` - must pass
 
 ### Task 2: `/providers config` show (read-only)
 
