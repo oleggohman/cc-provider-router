@@ -318,7 +318,7 @@ export const register: Register = (on, options) => {
       } catch {
         kind = undefined
       }
-      const text = await providersCommand(e.args ?? '', cfg, (url, init) => $.http.fetch(url, init), shadowStats(), (ms, opts) => $.clock.sleep(ms, opts), kind)
+      const text = await providersCommand(e.args ?? '', cfg, (url, init) => $.http.fetch(url, init), shadowStats(), (ms, opts) => $.clock.sleep(ms, opts), kind, { options, file: fileOf(cache) })
       return { text }
     } catch (err) {
       return { text: sanitize(`${PREFIX} /providers failed: ${String(err)}`, secrets) }

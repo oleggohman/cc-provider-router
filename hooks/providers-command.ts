@@ -4,7 +4,8 @@
 // No discovery at session start, no cache, no status line.
 
 import { raceCall, type FetchResponse, type Sleep } from './call.ts'
-import { KEY_SOURCES, secretsOf, type Config, type ConfigFileView, type KeyedProvider } from './config.ts'
+import { configShowText, type ConfigView } from './config-edit.ts'
+import { KEY_SOURCES, configFileLine, secretsOf, shownUrl, type Config, type KeyedProvider } from './config.ts'
 import { localError, providerError, redact } from './errors.ts'
 import { ANTHROPIC_ROWS, ANTHROPIC_VERSION, authHeader, type AnthropicRow } from './providers/anthropic.ts'
 import { OPENAI_BASE, XAI_BASE } from './providers/openai.ts'
@@ -45,18 +46,6 @@ function rows(cfg: Config): Row[] {
 
 function keyHint(p: KeyedProvider): string {
   return `${KEY_SOURCES[p].env} or /config ${KEY_SOURCES[p].field}`
-}
-
-// A URL as shown: without user info (`user:pass@`).
-function shownUrl(url: string): string {
-  return url.replace(/^(https?:\/\/)[^/@\s]*@/, '$1')
-}
-
-// The plugin's config file (config.ts): its path and whether it was loaded.
-function configFileLine(f: ConfigFileView): string {
-  const path = f.path ?? '(neither CLAUDE_CONFIG_DIR nor HOME is set)'
-  const state = f.status === 'error' ? `error: ${f.error ?? 'unknown'}` : f.status === 'unread' ? 'not read yet' : f.status
-  return `config file: ${path} (${state})`
 }
 
 // The openrouterProviders filter as shown (config.ts: `undetermined` refuses
@@ -196,9 +185,19 @@ export async function listModels(fetch: ListFetch, cfg: Config, sleep: Sleep): P
   return parts.join('\n')
 }
 
-export async function providersCommand(args: string, cfg: Config, fetch: ListFetch, stats: ShadowCounters, sleep: Sleep, transport?: TransportKind): Promise<string> {
-  const a = args.trim().toLowerCase()
+// `view`: what the `config` subcommand needs besides the merged config (the
+// raw settings and the file's state, for the source of each value).
+export async function providersCommand(args: string, cfg: Config, fetch: ListFetch, stats: ShadowCounters, sleep: Sleep, transport?: TransportKind, view?: ConfigView): Promise<string> {
+  const raw = args.trim()
+  // Only the subcommand word is lowercased: later words (set/unset) keep
+  // their text for the value they carry.
+  const [word = '', ...rest] = raw.split(/\s+/)
+  const a = raw.toLowerCase()
   if (a === '') return statusText(cfg, stats, transport)
   if (a === 'models') return `${statusText(cfg, stats, transport)}\n\n${await listModels(fetch, cfg, sleep)}`
-  return 'usage: /providers [models]'
+  if (word.toLowerCase() === 'config') {
+    if (rest.length === 0) return configShowText(cfg, view ?? { options: {} })
+    return 'usage: /providers config'
+  }
+  return 'usage: /providers [models | config]'
 }

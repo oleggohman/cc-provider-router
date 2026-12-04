@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { LIST_TIMEOUT_MS, listModels, openrouterAuthor, providersCommand, statusText } from './providers-command.ts'
 import { cfg, provider, sleeper } from '../tests/harness.ts'
+import { buildConfig, newConfigFile, parseConfigFile } from './config.ts'
 
 // The command takes a fetch function; tests pass a stand-in. No live
 // provider is ever called, and no listing happens unless asked for.
@@ -285,7 +286,7 @@ describe('providersCommand', () => {
     const p = provider([{ status: 500, text: '' }])
     const t = await providersCommand('bogus', full(), p.fetch, STATS, sleeper().sleep)
     expect(p.calls.length).toBe(0)
-    expect(t).toContain('usage: /providers [models]')
+    expect(t).toContain('usage: /providers [models | config]')
   })
 
   test('models: Anthropic shape for anthropic and zai, OpenAI shape for openai and custom', async () => {
@@ -383,5 +384,36 @@ describe('through the plugin', () => {
     expect(r.text).toContain('shadowLeaks 0')
     expect(r.text).not.toContain(OA)
     expect(net.length).toBe(0)
+  })
+})
+
+describe('providersCommand config', () => {
+  const file = (json: unknown) => {
+    const parsed = parseConfigFile(JSON.stringify(json))
+    if (!parsed.ok) throw new Error('bad fixture')
+    return Object.assign(newConfigFile(), { resolved: true, path: '/home/t/.claude/provider-router.json', status: 'loaded', mtimeMs: 1, good: parsed.values })
+  }
+  const run = async (args: string) => {
+    const f = file({ openrouterProviders: ['amazon'] })
+    const p = provider([{ status: 500, text: '' }])
+    const c = buildConfig({ keys: {}, customKeys: new Map(), rawKeys: [], warnings: [] }, {}, f)
+    const text = await providersCommand(args, c, p.fetch, STATS, sleeper().sleep, undefined, { options: {}, file: f })
+    return { text, calls: p.calls }
+  }
+
+  test('`config` shows the merged settings, no network', async () => {
+    const r = await run('config')
+    expect(r.text).toContain('openrouterProviders: only amazon [file]')
+    expect(r.calls.length).toBe(0)
+  })
+
+  test('the subcommand is matched in any letter case and with extra spaces', async () => {
+    expect((await run('  CONFIG  ')).text).toContain('openrouterProviders: only amazon [file]')
+  })
+
+  test('`config` with an argument is a usage line (set and unset come later), no network', async () => {
+    const r = await run('config bogus')
+    expect(r.text).toContain('usage: /providers config')
+    expect(r.calls.length).toBe(0)
   })
 })

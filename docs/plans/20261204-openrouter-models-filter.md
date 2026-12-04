@@ -136,10 +136,10 @@
 - Modify: `hooks/providers-command.ts` (route `config` from the original args)
 - Modify: `hooks/providers-command.test.ts`, `hooks/secrets.test.ts`
 
-- [ ] write failing tests: show lists path, state, each field's effective value and source; classifier source in both directions (settings false + file true; file false + settings true)
-- [ ] write failing tests: a credentialed endpoint URL in the file is not shown (count only); an upper-case key pasted in the file's `openrouterProviders` is not shown (secrets.test.ts)
-- [ ] implement the show and the dispatch (subcommand lowercased only)
-- [ ] run `claude plugin test .` - must pass
+- [x] write failing tests: show lists path, state, each field's effective value and source; classifier source in both directions (settings false + file true; file false + settings true)
+- [x] write failing tests: a credentialed endpoint URL in the file is not shown (count only); an upper-case key pasted in the file's `openrouterProviders` is not shown (secrets.test.ts)
+- [x] implement the show and the dispatch (subcommand lowercased only)
+- [x] run `claude plugin test .` - must pass
 
 ### Task 3: `/providers config set` / `unset` and wiring
 

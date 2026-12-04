@@ -177,6 +177,15 @@ describe('no key value in any output', () => {
     expect(fromFile.openrouterFilter).toEqual({ kind: 'only', slugs: ['x-ai'] })
     const fileOut = await sent(fromFile)
     cleanAnyCase('filter file', [fromFile.warnings, fromFile.openrouterFilter, statusText(fromFile, shadowStats()), fileOut.bodies])
+    // /providers config: the file's pasted keys (any case) and credentialed URL are not shown.
+    const shown = await providersCommand('config', fromFile, echoingProvider(200).fetch, shadowStats(), sleeper().sleep, undefined, { options: OPTIONS, file })
+    expect(shown).toContain('openrouterProviders: only x-ai [file]')
+    cleanAnyCase('config show', [shown])
+    const credText = JSON.stringify({ customEndpoints: [`gw=https://u:${KEYS.gw}@gw.example/v1`] })
+    const $c = { ...$, fs: { ...$.fs, read: async () => credText, stat: async () => ({ kind: 'file', size: credText.length, mtimeMs: 2, isLink: false }) } }
+    await reloadFileIfChanged($c, file)
+    const credCfg = await loadConfig($c, {}, file)
+    cleanAnyCase('config show, credentialed url', [await providersCommand('config', credCfg, echoingProvider(200).fetch, shadowStats(), sleeper().sleep, undefined, { options: {}, file })])
   })
 
   test('routed steps: provider errors echoing the key, thrown errors, success', async () => {

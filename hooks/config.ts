@@ -74,7 +74,7 @@ type FileEnv = Env & {
   }
 }
 
-type Options = Readonly<Record<string, string | number | boolean | readonly string[]>>
+export type Options = Readonly<Record<string, string | number | boolean | readonly string[]>>
 
 // Where each provider's key comes from. loadConfig reads the same env names
 // as literals: `$.env.get` accepts only literal names.
@@ -87,6 +87,18 @@ export const KEY_SOURCES: Record<KeyedProvider, { env: string; field: string }> 
 }
 
 const NAME_RE = /^[A-Za-z0-9_-]+$/
+
+// A URL as shown: without user info (`user:pass@`).
+export function shownUrl(url: string): string {
+  return url.replace(/^(https?:\/\/)[^/@\s]*@/, '$1')
+}
+
+// The plugin's config file (config.ts): its path and whether it was loaded.
+export function configFileLine(f: ConfigFileView): string {
+  const path = f.path ?? '(neither CLAUDE_CONFIG_DIR nor HOME is set)'
+  const state = f.status === 'error' ? `error: ${f.error ?? 'unknown'}` : f.status === 'unread' ? 'not read yet' : f.status
+  return `config file: ${path} (${state})`
+}
 
 // Every configured key, for redacting error and status text.
 export function secretsOf(cfg: Config): string[] {
